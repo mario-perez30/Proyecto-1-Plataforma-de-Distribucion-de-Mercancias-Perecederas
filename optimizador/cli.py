@@ -1,8 +1,9 @@
 """Línea de comandos del optimizador.
 
 Ejemplos:
-    python -m optimizador                                  # OR-Tools, escenario 1, camión 12 t
-    python -m optimizador --algoritmo todos --tipo 2       # compara los tres algoritmos
+    python -m optimizador                                  # mejor solución, escenario 1, camión 12 t
+    python -m optimizador --tipo 3 --segundos 180          # más tiempo para el tráiler
+    python -m optimizador --algoritmo todos --tipo 2       # compara los cuatro algoritmos
     python -m optimizador --algoritmo clarke-wright --no-guardar
 """
 
@@ -23,8 +24,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m optimizador", description="Planifica las rutas de reparto.")
     ap.add_argument("--escenario", type=int, default=1, help="IdEscenario (por defecto 1)")
     ap.add_argument("--tipo", type=int, default=1, help="IdTipoVehiculo: 1 = 12 t, 2 = 18 t, 3 = 40 t")
-    ap.add_argument("--algoritmo", choices=(*ALGORITMOS, "todos"), default="ortools")
-    ap.add_argument("--segundos", type=int, default=30, help="Límite de tiempo de OR-Tools por oleada")
+    ap.add_argument("--algoritmo", choices=(*ALGORITMOS, "todos"), default="columnas")
+    ap.add_argument("--segundos", type=int, default=60,
+                    help="Tiempo máximo: en total con 'columnas' y por oleada con 'ortools'")
     ap.add_argument("--no-guardar", action="store_true", help="No guarda la planificación en la BD")
     args = ap.parse_args(argv)
 
@@ -44,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
                   f"{_euros(sol.coste_total):>13}{_euros(sol.coste_externalizado):>13}"
                   f"{_euros(sol.coste_externalizado - sol.coste_total):>12}{sol.kg_co2 / 1000:>9.1f}"
                   f"{sol.pedidos_fuera_plazo:>12}{sol.tiempo_calculo_s:>8.1f}s{id_plan!s:>6}".replace(",", "."))
+            if sol.garantia:
+                print(f"{'':<14}{sol.garantia}")
     finally:
         conn.close()
     return 0

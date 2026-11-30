@@ -1,6 +1,10 @@
 """Pruebas unitarias del optimizador con un escenario sintético (sin base de datos)."""
 
+import math
+import random
+from dataclasses import replace
 from datetime import datetime, timedelta
+from itertools import combinations, permutations
 
 import pytest
 
@@ -149,7 +153,104 @@ def test_velocidad_camion_limitada_y_tramo_animado():
     assert t["v"][0] > t["v"][1], "la autovía es más rápida que el tramo urbano"
 
 
-@pytest.mark.parametrize("algoritmo", ["directo", "clarke-wright", "ortools"])
+def _escenario_aleatorio(base: Escenario, semilla: int, n: int = 7) -> Escenario:
+    """Pedidos al azar, con unidades, plazos, descargas y fechas distintas (algunos, muy pequeños)."""
+    rnd = random.Random(semilla)
+    pedidos = []
+    for k in range(n):
+        listo = LISTO + timedelta(days=rnd.choice([0, 0, 2]))
+        limite = listo + timedelta(hours=rnd.choice([45, 70, 144]))
+        pedidos.append(Pedido(id=k + 1, id_destino=k + 1, lat=rnd.uniform(37, 43), lon=rnd.uniform(-6, 1),
+                              unidades=rnd.choice([40, 1500, 3000, 4500, 6000]), listo=listo, limite=limite,
+                              caducidad=limite + timedelta(days=1), descarga_h=rnd.choice([0.25, 0.5, 1.0])))
+    return replace(base, pedidos=pedidos)
+
+
+def _optimo_fuerza_bruta(esc: Escenario, km, fijo: float) -> float:
+    """Mínimo exacto probando todos los grupos de pedidos, en todos los órdenes."""
+    n = len(esc.pedidos)
+    viaje = {}
+    for k in range(1, n + 1):
+        for grupo in combinations(range(n), k):
+            if sum(esc.pedidos[i].unidades for i in grupo) > esc.tipo.capacidad:
+                continue
+            viajes = [evaluar_viaje(list(o), esc, km) for o in permutations(grupo)]
+            costes = [v.coste_total for v in viajes if v.factible]
+            if costes:
+                viaje[sum(1 << i for i in grupo)] = min(costes) + fijo
+    mejor = [0.0] + [math.inf] * ((1 << n) - 1)
+    for m in range(1, 1 << n):
+        primero = m & -m
+        sub = m
+        while sub:
+            if sub & primero and sub in viaje:
+                mejor[m] = min(mejor[m], viaje[sub] + mejor[m ^ sub])
+            sub = (sub - 1) & m
+    return mejor[-1]
+
+
+@pytest.mark.parametrize("enumerar", [True, False])
+@pytest.mark.parametrize("semilla", range(4))
+@pytest.mark.parametrize("fijo", [0.0, 10_000.0])
+def test_columnas_da_el_optimo_de_fuerza_bruta(escenario, monkeypatch, enumerar, semilla, fijo):
+    from optimizador import columnas
+    if not enumerar:       # obliga a usar la generación de columnas
+        monkeypatch.setattr(columnas, "_TOPE_ENUMERAR", 0)
+    esc = _escenario_aleatorio(escenario, semilla)
+    km = matriz_escenario(esc)
+    optimo = _optimo_fuerza_bruta(esc, km, fijo)
+    assert optimo < math.inf, "el escenario de prueba debe tener solución"
+    rutas, info = columnas.resolver_columnas(esc, km, segundos=20, coste_fijo_viaje=fijo)
+    _comprobar_rutas(rutas, esc)
+    viajes = [evaluar_viaje(r, esc, km) for r in rutas]
+    assert all(v.factible for v in viajes)
+    coste = sum(v.coste_total for v in viajes)
+    assert coste + fijo * len(rutas) == pytest.approx(optimo, abs=0.02)
+    assert info["optimo"] and info["margen_pct"] == 0
+    assert info["viajes_minimos"] <= len(rutas)
+    assert info["cota_coste"] == pytest.approx(coste, abs=0.02)
+
+
+def test_columnas_usa_los_mismos_costes_y_horarios_que_el_simulador(escenario):
+    from optimizador.columnas import Datos
+    rnd = random.Random(1)
+    # La segunda normativa comprueba la fórmula cuando 9 h no es múltiplo del límite de conducción seguida
+    for params in (Parametros(), Parametros(conduccion_max_diaria_h=10, conduccion_continua_max_h=4)):
+        esc = replace(escenario, params=params)
+        km = matriz_escenario(esc)
+        d = Datos(esc, km, list(range(len(esc.pedidos))))
+        for _ in range(60):
+            ruta = rnd.sample(range(len(esc.pedidos)), rnd.randint(1, 6))
+            v = evaluar_viaje(ruta, esc, km)
+            nodos = [0, *(i + 1 for i in ruta), 0]
+            horas = [float(d.horas[a, b]) for a, b in zip(nodos, nodos[1:])]
+            descarga = float(d.descarga[nodos].sum())
+            assert float(d.coste(v.km_total, sum(horas), descarga)) == pytest.approx(v.coste_total)
+            arcos = sum(float(d.arco[a, b]) for a, b in zip(nodos, nodos[1:]))
+            cota = arcos + d.base + params.coste_conductor_h * (params.carga_h + descarga)
+            assert cota <= v.coste_total + 1e-6, "la cota nunca puede superar el coste real"
+            llegada = float(d.reloj(sum(horas[:-1]))) + float(d.descarga[nodos[:-2]].sum())
+            assert (v.paradas[-1].llegada - v.salida).total_seconds() / 3600 == pytest.approx(llegada, abs=1e-6)
+
+
+def test_columnas_mantiene_el_pedido_que_no_llega_a_tiempo(escenario):
+    from optimizador.columnas import resolver_columnas
+    esc = escenario
+    esc.pedidos[5] = replace(esc.pedidos[5], limite=LISTO + timedelta(hours=5))
+    rutas, _ = resolver_columnas(esc, matriz_escenario(esc), segundos=5)
+    _comprobar_rutas(rutas, esc)
+    assert [5] in rutas
+    assert planificar(esc, "columnas", segundos=5).pedidos_fuera_plazo == 1
+
+
+def test_columnas_sin_tiempo_devuelve_una_solucion_valida(escenario):
+    from optimizador.columnas import resolver_columnas
+    rutas, info = resolver_columnas(escenario, matriz_escenario(escenario), segundos=0)
+    _comprobar_rutas(rutas, escenario)
+    assert not info["optimo"] and info["cota_coste"] is None, "sin cota no se puede afirmar nada"
+
+
+@pytest.mark.parametrize("algoritmo", ["directo", "clarke-wright", "ortools", "columnas"])
 def test_planificar_sin_pedidos_fuera_de_plazo(escenario, algoritmo):
     sol = planificar(escenario, algoritmo, segundos=2)
     assert sol.pedidos_fuera_plazo == 0

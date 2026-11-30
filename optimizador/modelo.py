@@ -175,5 +175,24 @@ class Solucion:
         return sum(v.kg_co2 for v in self.viajes)
 
     @property
+    def garantia(self) -> str:
+        """Qué se ha demostrado sobre los viajes (solo con el algoritmo "columnas"; si no, vacío).
+
+        El óptimo es el del objetivo del cálculo: penalización por viaje + coste real.
+        No incluye el número de camiones, que se calcula después.
+        """
+        info = self.parametros_algoritmo
+        if "optimo" not in info:
+            return ""
+        if info["optimo"]:
+            return (f"Óptimo demostrado con {len(self.viajes)} viajes para el objetivo del cálculo "
+                    "(penalización por viaje + coste real).")
+        if info["margen_pct"] is None:
+            return "Mejor solución encontrada, sin margen demostrado. Prueba con más segundos."
+        margen = f"{info['margen_pct']:.2f}".replace(".", ",")
+        return (f"{len(self.viajes)} viajes es el mínimo demostrado. "
+                f"Con ese número de viajes, el coste podría bajar como mucho un {margen} %.")
+
+    @property
     def pedidos_fuera_plazo(self) -> int:
         return sum(1 for v in self.viajes for p in v.paradas if p.llegada > p.pedido.limite)

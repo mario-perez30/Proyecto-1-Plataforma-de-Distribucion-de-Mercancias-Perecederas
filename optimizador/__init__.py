@@ -11,6 +11,7 @@ Módulos:
     viajes       Evaluación de un viaje: horarios, plazos, km, costes y CO2.
     heuristica   Algoritmo de ahorros de Clarke-Wright (línea base).
     ortools_vrp  Resolución con Google OR-Tools.
+    columnas     Mejor solución con generación de columnas y cota inferior.
     flota        Asignación de viajes a camiones: flota mínima.
     persistencia Guardado de la planificación en la base de datos.
     planificador Orquesta todo lo anterior.
