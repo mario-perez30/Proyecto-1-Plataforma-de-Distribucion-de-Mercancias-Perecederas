@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/mario-perez30/Proyecto-1-Plataforma-de-Distribucion-de-Mercancias-Perecederas/actions/workflows/ci.yml/badge.svg)](https://github.com/mario-perez30/Proyecto-1-Plataforma-de-Distribucion-de-Mercancias-Perecederas/actions/workflows/ci.yml)
 
-Prototipo de IA que calcula las rutas de reparto de **IA DELIVERY SL** desde Mataró (Barcelona) y la **flota mínima de camiones propios** necesaria para dejar de externalizar el transporte de sus productos perecederos a España, Portugal y Andorra.
+Prototipo de IA que calcula las rutas de reparto de **IA DELIVERY SL** desde Mataró (Barcelona) y la **flota mínima de camiones propios** necesaria para dejar de externalizar el transporte de sus productos perecederos por la España peninsular.
 
 Proyecto del Máster de FP en Inteligencia Artificial y Big Data (Stucom).
 
@@ -23,11 +23,12 @@ Proyecto del Máster de FP en Inteligencia Artificial y Big Data (Stucom).
 database/
   01_crear_base_datos.sql        Crea la BD y carga los datos originales
   02_mejoras_costes_flota.sql    Costes, flota, cadena de frío, escenarios, resultados, funciones y vistas
-  03_corregir_coordenadas.sql    Coordenadas realistas para los 1.500 destinos
+  03_corregir_coordenadas.sql    Coordenadas de los 1.500 destinos, todos en España
   04_fechas_caducidad.sql        Fechas de fabricación y caducidad y totales de cada pedido, con triggers
   05_flota_conductores.sql       70 camiones y 60 conductores ficticios
   06_carreteras.sql              Tablas de km/tiempos y trazados por carretera real
   07_matriz_carretera.sql        Matriz 127 x 127 por carretera (OSRM), generada
+  original/coordenadas_destinos.csv  Coordenadas de los destinos, fuente del script 03
   original/script_sqlserver.sql  Export original de SQL Server (UTF-16), fuente de los scripts
   tests/verificar.sql            Comprobaciones de datos, vistas y costes
   tests/probar_triggers.sql      Prueba de los triggers (se deshace con ROLLBACK)
@@ -86,7 +87,7 @@ La conexión usa las variables `BDIA_HOST`, `BDIA_PORT`, `BDIA_USER`, `BDIA_PASS
 Con `UsarCarreteras = 1` (por defecto), el optimizador usa los km y tiempos por carretera de `TramosCarretera`, calculados con [OSRM](https://project-osrm.org/) sobre OpenStreetMap. La velocidad del camión en cada tramo es `min(90 km/h, 0,88 × velocidad de un turismo)`: va más rápido por autovía que por nacional o en ciudad. Si se añaden destinos con pedidos, la matriz se recalcula con:
 
 ```bash
-.venv/Scripts/python -m optimizador.carreteras --sql database/07_matriz_carretera.sql
+.venv/Scripts/python -m optimizador.carreteras --hasta-pedido 133 --sql database/07_matriz_carretera.sql
 ```
 
 En la simulación, el trazado de cada tramo se pide a OSRM la primera vez y se guarda en `GeometriaTramos`. Sin conexión, la ruta se dibuja en línea recta. Datos de rutas © colaboradores de OpenStreetMap (ODbL).
@@ -110,12 +111,12 @@ En la simulación, el trazado de cada tramo se pide a OSRM la primera vez y se g
 
 ## Regenerar los scripts
 
-Los SQL de `database/` se generan desde el export original con los scripts de `tools/`. El pipeline comprueba que se regeneran idénticos.
+Los SQL de `database/` se generan con los scripts de `tools/`: el 01 desde el export original y el 03 desde `coordenadas_destinos.csv`. El pipeline comprueba que 01, 03 y 05 se regeneran idénticos.
 
 ```bash
 pip install -r requirements.txt
 python tools/convertir_sqlserver_a_mysql.py database/original/script_sqlserver.sql database/01_crear_base_datos.sql
-python tools/generar_coordenadas.py database/original/script_sqlserver.sql database/03_corregir_coordenadas.sql analysis/mapa_destinos_corregido.png
+python tools/generar_coordenadas.py database/original/coordenadas_destinos.csv database/03_corregir_coordenadas.sql analysis/mapa_destinos_corregido.png
 python tools/simular_envio_directo.py database/original/script_sqlserver.sql database/03_corregir_coordenadas.sql
 ```
 

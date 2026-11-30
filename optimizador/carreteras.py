@@ -2,7 +2,7 @@
 
 * Matriz de km y tiempos entre Mataró y los destinos con pedidos (API "table").
   Se calcula una vez y se guarda en database/07_matriz_carretera.sql:
-      python -m optimizador.carreteras --sql database/07_matriz_carretera.sql
+      python -m optimizador.carreteras --hasta-pedido 133 --sql database/07_matriz_carretera.sql
 * Trazado de cada tramo con la velocidad de cada segmento (API "route"),
   bajo demanda y en caché en la tabla GeometriaTramos.
 
@@ -150,14 +150,15 @@ def tramos_de_punto(nuevo: int, puntos: dict[int, tuple[float, float]], v_max: f
     return filas
 
 
-def puntos_con_pedidos(conn) -> dict[int, tuple[float, float]]:
-    """Almacén principal (0) y destinos que tienen algún pedido."""
+def puntos_con_pedidos(conn, hasta_pedido: int | None = None) -> dict[int, tuple[float, float]]:
+    """Almacén principal (0) y destinos que tienen algún pedido (opcionalmente, solo hasta un IdPedido)."""
     with conn.cursor() as cur:
         cur.execute("SELECT Latitud, Longitud FROM Almacenes WHERE EsPrincipal = 1")
         a = cur.fetchone()
         puntos = {ALMACEN: (float(a["Latitud"]), float(a["Longitud"]))}
         cur.execute("SELECT DISTINCT d.IdDestino, d.Latitud, d.Longitud FROM Destinos d "
-                    "JOIN Pedidos p ON p.IdDestino = d.IdDestino ORDER BY d.IdDestino")
+                    "JOIN Pedidos p ON p.IdDestino = d.IdDestino "
+                    "WHERE %s IS NULL OR p.IdPedido <= %s ORDER BY d.IdDestino", (hasta_pedido, hasta_pedido))
         for f in cur.fetchall():
             puntos[f["IdDestino"]] = (float(f["Latitud"]), float(f["Longitud"]))
     return puntos
@@ -168,11 +169,14 @@ def escribir_sql(matriz: dict[tuple[int, int], tuple[float, float, float]], ruta
     with open(ruta, "w", encoding="utf-8", newline="\n") as f:
         f.write("-- =====================================================================\n"
                 "-- BDIADelivery - MATRIZ DE KM Y TIEMPOS POR CARRETERA (generado)\n"
-                "-- python -m optimizador.carreteras --sql database/07_matriz_carretera.sql\n"
+                "-- python -m optimizador.carreteras --hasta-pedido 133 --sql database/07_matriz_carretera.sql\n"
                 "-- Fuente: OSRM sobre OpenStreetMap (c) colaboradores de OpenStreetMap (ODbL)\n"
                 "-- Punto 0 = Mataró; resto = IdDestino. Ejecutar después de 06.\n"
                 "-- =====================================================================\n\n"
-                "USE `BDIADelivery`;\nSET NAMES utf8mb4;\n\n")
+                "USE `BDIADelivery`;\nSET NAMES utf8mb4;\n\n"
+                "-- Datos calculados: se vacían para no mezclar tramos de coordenadas anteriores.\n"
+                "-- Los trazados se vuelven a pedir a OSRM al abrir cada ruta en la simulación.\n"
+                "TRUNCATE TABLE `TramosCarretera`;\nTRUNCATE TABLE `GeometriaTramos`;\n\n")
         for i in range(0, len(filas), 1000):
             f.write("INSERT INTO `TramosCarretera` (`PuntoOrigen`, `PuntoDestino`, `Km`, `MinutosCoche`, "
                     "`MinutosCamion`) VALUES\n" + ",\n".join(filas[i:i + 1000]) + ";\n")
@@ -183,11 +187,13 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m optimizador.carreteras",
                                  description="Calcula la matriz de km y tiempos por carretera con OSRM.")
     ap.add_argument("--sql", required=True, help="Archivo SQL de salida (database/07_matriz_carretera.sql)")
+    ap.add_argument("--hasta-pedido", type=int, help="Solo destinos de pedidos hasta este IdPedido "
+                                                     "(133 = los del repositorio)")
     args = ap.parse_args(argv)
     from .datos import conectar
     conn = conectar()
     try:
-        puntos = puntos_con_pedidos(conn)
+        puntos = puntos_con_pedidos(conn, args.hasta_pedido)
     finally:
         conn.close()
     print(f"Calculando {len(puntos)} x {len(puntos)} tramos por carretera con OSRM…")

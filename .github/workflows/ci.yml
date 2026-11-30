@@ -46,7 +46,7 @@ jobs:
 
       - name: 03_corregir_coordenadas.sql se regenera idéntico
         run: |
-          python tools/generar_coordenadas.py database/original/script_sqlserver.sql "$RUNNER_TEMP/03.sql" "$RUNNER_TEMP/mapa.png"
+          python tools/generar_coordenadas.py database/original/coordenadas_destinos.csv "$RUNNER_TEMP/03.sql" "$RUNNER_TEMP/mapa.png"
           cmp database/03_corregir_coordenadas.sql "$RUNNER_TEMP/03.sql"
 
   database:

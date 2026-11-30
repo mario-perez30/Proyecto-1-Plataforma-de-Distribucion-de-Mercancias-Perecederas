@@ -1,11 +1,14 @@
 -- =====================================================================
--- Comprobaciones de BDIADelivery tras ejecutar los scripts 01 a 04.
+-- Comprobaciones de BDIADelivery tras ejecutar los scripts 01 a 07 en una BD limpia.
 -- Cada fila devuelve: <comprobación> <TAB> <1 si se cumple, 0 o NULL si falla>
 -- El pipeline de CI falla si alguna fila no termina en 1.
 -- Uso: mysql -N -B BDIADelivery < database/tests/verificar.sql
 -- =====================================================================
 
-SELECT 'Provincias: 72 (47 ES + 18 PT + 7 AD)', (SELECT COUNT(*) FROM Provincias) = 72
+SELECT 'Provincias: 47, todas de España', (SELECT COUNT(*) FROM Provincias) = 47
+UNION ALL SELECT 'Sin Portugal ni Andorra',
+    (SELECT COUNT(*) FROM Paises WHERE IdPais <> 'ES') + (SELECT COUNT(*) FROM Destinos WHERE IdPais <> 'ES' OR Pais <> 'España')
+    + (SELECT COUNT(*) FROM PreciosCombustible WHERE IdPais <> 'ES') = 0
 UNION ALL SELECT 'Clientes: 500',               (SELECT COUNT(*) FROM Clientes) = 500
 UNION ALL SELECT 'Productos: 10000',            (SELECT COUNT(*) FROM Productos) = 10000
 UNION ALL SELECT 'Destinos: 1500',              (SELECT COUNT(*) FROM Destinos) = 1500
@@ -31,10 +34,10 @@ UNION ALL SELECT 'vw_CosteKmTipoVehiculo: precio de gasoleo vigente',
 UNION ALL SELECT 'vw_EstimacionEnvioDirecto: 399 filas (133 x 3)', (SELECT COUNT(*) FROM vw_EstimacionEnvioDirecto) = 399
 UNION ALL SELECT 'Envio directo viable en los 133 pedidos con los 3 tipos',
     (SELECT COUNT(*) FROM vw_ComparativaTiposVehiculo WHERE PedidosViablesEnvioDirecto = 133) = 3
-UNION ALL SELECT 'Coste envio directo 12 t = 228.750 EUR (+-1 %)',
-    (SELECT ABS(CosteEnvioDirectoPropio - 228750) / 228750 FROM vw_ComparativaTiposVehiculo WHERE IdTipoVehiculo = 1) < 0.01
-UNION ALL SELECT 'Coste externalizado = 189.758 EUR (+-1 %)',
-    (SELECT ABS(CosteExternalizado - 189758) / 189758 FROM vw_ComparativaTiposVehiculo WHERE IdTipoVehiculo = 1) < 0.01
+UNION ALL SELECT 'Coste envio directo 12 t = 232.216 EUR (+-1 %)',
+    (SELECT ABS(CosteEnvioDirectoPropio - 232216) / 232216 FROM vw_ComparativaTiposVehiculo WHERE IdTipoVehiculo = 1) < 0.01
+UNION ALL SELECT 'Coste externalizado = 191.877 EUR (+-1 %)',
+    (SELECT ABS(CosteExternalizado - 191877) / 191877 FROM vw_ComparativaTiposVehiculo WHERE IdTipoVehiculo = 1) < 0.01
 UNION ALL SELECT 'Cota inferior de cargas 12 t: 70',
     (SELECT CotaInferiorCargas FROM vw_ComparativaTiposVehiculo WHERE IdTipoVehiculo = 1) = 70
 -- 04_fechas_caducidad.sql
