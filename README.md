@@ -13,7 +13,7 @@ Proyecto del Máster de FP en Inteligencia Artificial y Big Data (Stucom).
 | Parte | Estado |
 | --- | --- |
 | Base de datos `BDIADelivery` (datos, costes, flota, reglas, vistas) | Hecha y validada en CI |
-| Optimizador de rutas (OR-Tools y Clarke-Wright) y flota mínima | Hecho y probado en CI |
+| Optimizador de rutas (generación de columnas, OR-Tools y Clarke-Wright) y asignación de la flota | Hecho y probado en CI |
 | Interfaz con mapa de rutas (Streamlit) | Hecha |
 | Documentación (memoria) | En curso |
 
@@ -70,13 +70,16 @@ Paquete `optimizador/` en Python. Lee un escenario de la BD, calcula las rutas y
 | `directo` | Un camión por pedido (línea base) |
 | `clarke-wright` | Heurística de ahorros de Clarke-Wright |
 | `ortools` | Google OR-Tools: rutas con capacidad y plazos + Guided Local Search |
+| `columnas` (por defecto) | Generación de columnas + cortes + CP-SAT: busca la mejor solución y calcula una cota inferior |
+
+`columnas` minimiza una penalización por viaje (10.000 €, que no es un coste real) más el coste real de los viajes. Si puede, **demuestra** que la solución es la óptima para ese objetivo. Si no, y ya usa el mínimo demostrado de viajes, indica cuánto podría bajar el coste como mucho. Si no tiene tiempo para calcularlo, lo dice. La demostración se refiere al modelo, con los km, tiempos y costes de la BD y cada viaje saliendo cuando todos sus pedidos están listos; no incluye el número de camiones. El método está explicado en `optimizador/columnas.py`.
 
 Después, los viajes se asignan a camiones (un camión puede hacer varios viajes si llega a tiempo). Los horarios respetan el Reglamento (CE) 561/2006: pausa de 45 min cada 4,5 h y descanso de 11 h tras 9 h de conducción.
 
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # Windows
-.venv/Scripts/python -m optimizador --algoritmo todos --tipo 1           # compara los tres y los guarda
-.venv/Scripts/python -m optimizador --algoritmo ortools --segundos 60 --no-guardar
+.venv/Scripts/python -m optimizador --algoritmo todos --tipo 1           # compara los cuatro y los guarda
+.venv/Scripts/python -m optimizador --tipo 3 --segundos 180 --no-guardar  # mejor solución con el tráiler
 .venv/Scripts/python -m pytest -q                                         # tests
 ```
 
@@ -101,7 +104,7 @@ En la simulación, el trazado de cada tramo se pide a OSRM la primera vez y se g
 | Página | Qué hace |
 | --- | --- |
 | Simulación en tiempo real | Eliges una planificación y una ruta, y el camión se mueve por el mapa (OpenStreetMap). Muestra conductor, matrícula, estado (conduciendo, pausa, descanso diario, descarga), velocidad, km, horas al volante del día y seguidas, carga a bordo, próxima parada, pausas y descansos en el mapa y una línea de tiempo en la que se puede hacer clic. Debajo, qué transporta (familias y régimen de temperatura) y el itinerario con el margen de cada entrega |
-| Planificar | Calcula una planificación nueva con OR-Tools, Clarke-Wright o envío directo; la guarda con camión y conductor asignados |
+| Planificar | Calcula una planificación nueva con el algoritmo elegido, muestra si el óptimo está demostrado o su margen, y la guarda con camión y conductor asignados |
 | Comparativa | Indicadores y gráficos de coste, camiones y CO2 de todas las planificaciones |
 | Pedidos | Pedidos con sus fechas de fabricación, caducidad, límite de entrega y horas de reparto, con filtro por país |
 | Flota y conductores | Camiones y conductores, y los viajes, horas y km de cada uno en una planificación |

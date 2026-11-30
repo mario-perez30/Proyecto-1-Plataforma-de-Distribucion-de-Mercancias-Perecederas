@@ -5,7 +5,7 @@ Ejecutar con:  .venv/Scripts/streamlit run app.py
 Páginas (menú lateral):
     Simulación en tiempo real  Elige una planificación y una ruta y reprodúcela: el camión se mueve
                                por el mapa con su conductor, carga, velocidad, pausas y descansos.
-    Planificar                 Calcula una planificación nueva (OR-Tools, Clarke-Wright o envío directo).
+    Planificar                 Calcula una planificación nueva con uno de los cuatro algoritmos.
     Comparativa                Compara las planificaciones guardadas.
     Pedidos                    Pedidos con sus fechas de fabricación y caducidad.
     Flota y conductores        Camiones y conductores, y su trabajo en una planificación.
@@ -30,7 +30,8 @@ from optimizador.simulacion import cargar_rutas, carga_de_pedidos, datos_animaci
 st.set_page_config(page_title="IA DELIVERY · Planificador de rutas", page_icon="🚚", layout="wide")
 
 PLANTILLA = Path(__file__).parent / "interfaz" / "simulacion.html"
-ALGORITMOS = {"OR-Tools": "ortools", "Clarke-Wright": "clarke-wright", "Envío directo (un camión por pedido)": "directo"}
+ALGORITMOS = {"Mejor solución (generación de columnas)": "columnas", "OR-Tools": "ortools",
+              "Clarke-Wright": "clarke-wright", "Envío directo (un camión por pedido)": "directo"}
 PAGINAS = ["🚚 Simulación en tiempo real", "🧭 Planificar", "📊 Comparativa", "📦 Pedidos",
            "👥 Flota y conductores", "⚙️ Parámetros", "🛒 Nuevo pedido"]
 
@@ -223,7 +224,9 @@ def pagina_planificar() -> None:
     tipo_sel = c2.selectbox("Camión (flota homogénea)", TIPOS,
                             format_func=lambda t: f"{t['TipoVehiculo']} · {miles(t['CapacidadUnidades'])} uds")
     alg_nombre = c3.selectbox("Algoritmo", list(ALGORITMOS))
-    segundos = c4.number_input("Segundos", 5, 300, 30, help="Tiempo máximo de búsqueda de OR-Tools")
+    segundos = c4.number_input("Segundos", 5, 300, 60, help="Tiempo máximo de búsqueda (aproximado). "
+                               "Con OR-Tools, por cada grupo de pedidos listos a la vez. "
+                               "Con el tráiler de 40 t, más tiempo puede dar un resultado mejor.")
     guardar = st.checkbox("Guardar la planificación (necesario para verla en la simulación)", value=True)
 
     if st.button("🧭 Calcular rutas", type="primary"):
@@ -252,6 +255,8 @@ def pagina_planificar() -> None:
     k[5].metric("CO2", f"{sol.kg_co2 / 1000:.1f} t")
     st.caption(f"{sol.algoritmo} · {esc.tipo.nombre} · {sol.pedidos_fuera_plazo} pedidos fuera de plazo · "
                f"calculado en {sol.tiempo_calculo_s:.1f} s")
+    if sol.garantia:
+        (st.success if sol.parametros_algoritmo["optimo"] else st.info)(sol.garantia)
     if id_plan:
         st.button(f"🚚 Ver la planificación {id_plan} en la simulación", on_click=ir_a_simulacion, args=(id_plan,))
     st.dataframe(pd.DataFrame([{
