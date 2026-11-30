@@ -140,7 +140,7 @@ with st.sidebar:
     st.caption("Proyecto 1 · Máster FP IA y Big Data (Stucom)")
 
 st.markdown(f"""<div class="cabecera"><div class="logo">🚚</div><div>
-<h1>{pagina.split(' ', 1)[1]}</h1><p>Plataforma de distribución de mercancías perecederas · España, Portugal y Andorra</p>
+<h1>{pagina.split(' ', 1)[1]}</h1><p>Plataforma de distribución de mercancías perecederas · España peninsular</p>
 </div></div>""", unsafe_allow_html=True)
 
 
@@ -324,8 +324,8 @@ def pagina_nuevo_pedido() -> None:
         c1, c2, c3 = st.columns(3)
         cliente = c1.selectbox("Cliente", clientes.to_dict("records"), format_func=lambda c: f"{c['Nombre']} · {c['CIF']}")
         pais = c2.selectbox("País", sorted(destinos["IdPais"].unique()),
-                            format_func=lambda x: {"ES": "España", "PT": "Portugal", "AD": "Andorra"}.get(x, x))
-        provincia = c3.selectbox("Provincia / distrito / parroquia",
+                            format_func=lambda x: {"ES": "España"}.get(x, x))
+        provincia = c3.selectbox("Provincia",
                                  sorted(destinos[destinos["IdPais"] == pais]["Provincia"].unique()))
         opciones = destinos[(destinos["IdPais"] == pais) & (destinos["Provincia"] == provincia)].to_dict("records")
         destino = st.selectbox("Destino (centro logístico del cliente)", opciones,
