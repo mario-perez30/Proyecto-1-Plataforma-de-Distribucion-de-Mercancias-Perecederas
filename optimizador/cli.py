@@ -1,9 +1,9 @@
 """Línea de comandos del optimizador.
 
 Ejemplos:
-    python -m optimizador                                  # mejor solución, escenario 1, camión 12 t
+    python -m optimizador                                  # flota mínima, escenario 1, camión 12 t
     python -m optimizador --tipo 3 --segundos 180          # más tiempo para el tráiler
-    python -m optimizador --algoritmo todos --tipo 2       # compara los cuatro algoritmos
+    python -m optimizador --algoritmo todos --tipo 2       # compara los cinco algoritmos
     python -m optimizador --algoritmo clarke-wright --no-guardar
 """
 
@@ -24,9 +24,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m optimizador", description="Planifica las rutas de reparto.")
     ap.add_argument("--escenario", type=int, default=1, help="IdEscenario (por defecto 1)")
     ap.add_argument("--tipo", type=int, default=1, help="IdTipoVehiculo: 1 = 12 t, 2 = 18 t, 3 = 40 t")
-    ap.add_argument("--algoritmo", choices=(*ALGORITMOS, "todos"), default="columnas")
+    ap.add_argument("--algoritmo", choices=(*ALGORITMOS, "todos"), default="flota")
     ap.add_argument("--segundos", type=int, default=60,
-                    help="Tiempo máximo: en total con 'columnas' y por oleada con 'ortools'")
+                    help="Tiempo máximo aproximado: en total con 'flota' y 'columnas', por oleada con 'ortools'")
     ap.add_argument("--no-guardar", action="store_true", help="No guarda la planificación en la BD")
     args = ap.parse_args(argv)
 

@@ -6,6 +6,7 @@ algoritmo se pueda probar con datos sintéticos.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -175,13 +176,38 @@ class Solucion:
         return sum(v.kg_co2 for v in self.viajes)
 
     @property
-    def garantia(self) -> str:
-        """Qué se ha demostrado sobre los viajes (solo con el algoritmo "columnas"; si no, vacío).
+    def demostrado(self) -> bool:
+        """Si está demostrado el objetivo principal: los camiones con "flota"; los viajes con "columnas"."""
+        info = self.parametros_algoritmo
+        return bool(info.get("flota_optima", info.get("optimo", False)))
 
-        El óptimo es el del objetivo del cálculo: penalización por viaje + coste real.
-        No incluye el número de camiones, que se calcula después.
+    @property
+    def garantia(self) -> str:
+        """Qué se ha demostrado (solo con los algoritmos "flota" y "columnas"; si no, vacío).
+
+        Con "flota": el mínimo de camiones y cuánto podría bajar el coste como mucho,
+        comparado con cualquier plan, use los camiones que use.
+        Con "columnas": el óptimo de su objetivo (penalización por viaje + coste real),
+        sin incluir el número de camiones, que se calcula después.
         """
         info = self.parametros_algoritmo
+        if "flota_optima" in info:
+            minimo = info["camiones_minimos"]
+            if info["flota_optima"]:
+                camiones = f"{self.num_camiones} camiones es el mínimo demostrado."
+            elif minimo is None:
+                camiones = f"{self.num_camiones} camiones es lo mejor encontrado, sin mínimo demostrado."
+            elif minimo < self.num_camiones:
+                camiones = (f"{self.num_camiones} camiones es lo mejor encontrado; "
+                            f"el mínimo está entre {minimo} y {self.num_camiones}.")
+            else:      # el mínimo no cuenta los pedidos que no pueden llegar a tiempo
+                camiones = f"{self.num_camiones} camiones, con algún pedido fuera de plazo."
+            if info["margen_pct"] is None:
+                return f"{camiones} Coste sin margen demostrado: prueba con más segundos."
+            if info["margen_pct"] == 0:
+                return f"{camiones} Ningún plan cuesta menos, use los camiones que use."
+            margen = f"{math.ceil(100 * info['margen_pct'] - 1e-9) / 100:.2f}".replace(".", ",")
+            return f"{camiones} El coste podría bajar como mucho un {margen} %."
         if "optimo" not in info:
             return ""
         if info["optimo"]:
