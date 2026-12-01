@@ -10,7 +10,7 @@ from .heuristica import clarke_wright
 from .modelo import Escenario, Solucion
 from .viajes import coste_externalizado, evaluar_viaje
 
-ALGORITMOS = ("directo", "clarke-wright", "ortools", "columnas")
+ALGORITMOS = ("directo", "clarke-wright", "ortools", "columnas", "flota")
 
 
 def matriz_escenario(esc: Escenario) -> list[list[float]]:
@@ -35,12 +35,13 @@ def matriz_escenario(esc: Escenario) -> list[list[float]]:
     return matriz_km(puntos, esc.params.factor_carretera)
 
 
-def planificar(esc: Escenario, algoritmo: str = "columnas", segundos: int = 60,
+def planificar(esc: Escenario, algoritmo: str = "flota", segundos: int = 60,
                coste_fijo_viaje: float = 10_000.0) -> Solucion:
     """Calcula las rutas con el algoritmo elegido y asigna los viajes a camiones.
 
-    algoritmo: "directo" (un camión por pedido, línea base), "clarke-wright", "ortools"
-               o "columnas" (la mejor solución, con su cota inferior: ver columnas.py).
+    algoritmo: "directo" (un camión por pedido, línea base), "clarke-wright", "ortools",
+               "columnas" (los mejores viajes con penalización por viaje: ver columnas.py)
+               o "flota" (menos camiones y después menor coste: ver flota_minima.py).
     """
     if algoritmo not in ALGORITMOS:
         raise ValueError(f"Algoritmo desconocido: {algoritmo}. Opciones: {', '.join(ALGORITMOS)}")
@@ -55,20 +56,25 @@ def planificar(esc: Escenario, algoritmo: str = "columnas", segundos: int = 60,
     elif algoritmo == "ortools":
         from .ortools_vrp import resolver_ortools  # import diferido: OR-Tools es pesado
         secuencias = resolver_ortools(esc, km, segundos=segundos, coste_fijo_viaje=coste_fijo_viaje)
-    else:
+    elif algoritmo == "columnas":
         from .columnas import resolver_columnas
         secuencias, info = resolver_columnas(esc, km, segundos=segundos, coste_fijo_viaje=coste_fijo_viaje)
+    else:
+        from .flota_minima import resolver_flota   # elige los viajes y ya los reparte entre los camiones
+        coste_fijo_viaje = 0.0                     # este método no usa la penalización por viaje
+        viajes, camiones, info = resolver_flota(esc, km, segundos=segundos)
 
-    # Horarios exactos; si un viaje no cumple plazos, se divide en viajes de un pedido
-    viajes = []
-    for s in secuencias:
-        v = evaluar_viaje(s, esc, km)
-        if v.factible or len(s) == 1:
-            viajes.append(v)
-        else:
-            viajes += [evaluar_viaje([i], esc, km) for i in s]
+    if algoritmo != "flota":
+        # Horarios exactos; si un viaje no cumple plazos, se divide en viajes de un pedido
+        viajes = []
+        for s in secuencias:
+            v = evaluar_viaje(s, esc, km)
+            if v.factible or len(s) == 1:
+                viajes.append(v)
+            else:
+                viajes += [evaluar_viaje([i], esc, km) for i in s]
+        viajes, camiones = asignar_flota(viajes, esc.params)
 
-    viajes, camiones = asignar_flota(viajes, esc.params)
     return Solucion(
         algoritmo=algoritmo,
         viajes=viajes,

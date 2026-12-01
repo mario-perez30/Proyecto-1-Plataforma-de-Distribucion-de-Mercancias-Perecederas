@@ -4,14 +4,14 @@ import math
 import random
 from dataclasses import replace
 from datetime import datetime, timedelta
-from itertools import combinations, permutations
+from itertools import combinations, permutations, product
 
 import pytest
 
 from optimizador.distancias import haversine_km
 from optimizador.flota import asignar_flota
 from optimizador.heuristica import clarke_wright
-from optimizador.modelo import Almacen, Escenario, Parametros, Pedido, TarifaExterna, TipoVehiculo
+from optimizador.modelo import Almacen, Escenario, Parametros, Pedido, Solucion, TarifaExterna, TipoVehiculo
 from optimizador.planificador import matriz_escenario, planificar
 from optimizador.tiempos import RelojConductor
 from optimizador.viajes import evaluar_viaje
@@ -250,7 +250,184 @@ def test_columnas_sin_tiempo_devuelve_una_solucion_valida(escenario):
     assert not info["optimo"] and info["cota_coste"] is None, "sin cota no se puede afirmar nada"
 
 
-@pytest.mark.parametrize("algoritmo", ["directo", "clarke-wright", "ortools", "columnas"])
+def _escenario_flota(base: Escenario, semilla: int, carreteras: bool) -> Escenario:
+    """Cinco pedidos con plazos justos para que haga falta más de un camión.
+
+    Con carreteras=True, los tiempos son al azar: a veces es más rápido dar un rodeo.
+    """
+    rnd = random.Random(100 + semilla)
+    pedidos = []
+    for k in range(5):
+        listo = LISTO + timedelta(hours=rnd.choice([0, 0, 0, 24]))
+        limite = listo + timedelta(hours=rnd.choice([20, 30, 45, 60]))
+        pedidos.append(Pedido(id=k + 1, id_destino=k + 1, lat=rnd.uniform(40, 42.5), lon=rnd.uniform(-2, 1.5),
+                              unidades=rnd.choice([3000, 5000, 7000]), listo=listo, limite=limite,
+                              caducidad=limite + timedelta(days=1), descarga_h=rnd.choice([0.5, 1.0])))
+    esc = replace(base, pedidos=pedidos)
+    if carreteras:
+        esc.carretera = {(a, b): (rnd.uniform(50, 700), rnd.uniform(1, 11))
+                         for a in range(6) for b in range(6) if a != b}
+    return esc
+
+
+def _flota_fuerza_bruta(esc: Escenario, km) -> tuple[int, float]:
+    """Mínimo exacto (camiones, coste mínimo con cualquier número de camiones).
+
+    Para cada grupo de pedidos comprueba si un solo camión puede hacerlo, con todos
+    los órdenes y todas las formas de dividirlos en viajes.
+    """
+    n = len(esc.pedidos)
+    carga = timedelta(hours=esc.params.carga_h)
+    viaje: dict[tuple, object] = {}
+    for k in range(1, n + 1):
+        for ruta in permutations(range(n), k):
+            v = evaluar_viaje(list(ruta), esc, km)
+            if v.factible:
+                viaje[ruta] = v
+
+    def cabe_en_un_camion(orden: tuple, cortes: int) -> bool:
+        tramos, actual = [], [orden[0]]
+        for k, i in enumerate(orden[1:]):
+            if cortes >> k & 1:
+                tramos.append(tuple(actual))
+                actual = []
+            actual.append(i)
+        libre = None
+        for ruta in [*tramos, tuple(actual)]:
+            v = viaje.get(ruta)
+            if v is None:
+                return False
+            salida = v.salida if libre is None else max(v.salida, libre + carga)
+            if (salida - v.salida).total_seconds() / 3600 > v.holgura_h + 1e-9:
+                return False
+            libre = salida + (v.regreso - v.salida)
+        return True
+
+    posible = set()
+    for k in range(1, n + 1):
+        for grupo in combinations(range(n), k):
+            if any(cabe_en_un_camion(o, c) for o in permutations(grupo) for c in range(1 << (k - 1))):
+                posible.add(sum(1 << i for i in grupo))
+    camiones = [0] + [99] * ((1 << n) - 1)
+    for m in range(1, 1 << n):
+        sub = m
+        while sub:
+            if sub in posible:
+                camiones[m] = min(camiones[m], camiones[m ^ sub] + 1)
+            sub = (sub - 1) & m
+    return camiones[-1], _optimo_fuerza_bruta(esc, km, 0.0)
+
+
+def _comprobar_calendario(viajes, camiones, esc) -> None:
+    """Cada pedido una vez, a tiempo y sin que un camión haga dos cosas a la vez."""
+    assert sorted(i for v in viajes for i in v.ids_pedidos) == sorted(p.id for p in esc.pedidos)
+    assert sorted(k for c in camiones for k in c) == list(range(len(viajes)))
+    carga = timedelta(hours=esc.params.carga_h)
+    for v in viajes:
+        assert v.unidades <= esc.tipo.capacidad
+        assert all(p.llegada <= p.pedido.limite and v.salida >= p.pedido.listo + carga for p in v.paradas)
+    for indices in camiones:
+        for a, b in zip(indices, indices[1:]):
+            assert viajes[b].salida >= viajes[a].regreso + carga
+
+
+@pytest.mark.parametrize("grupos", [True, False])
+@pytest.mark.parametrize("carreteras", [True, False])
+@pytest.mark.parametrize("semilla", range(5))
+def test_flota_frente_a_fuerza_bruta(escenario, monkeypatch, semilla, carreteras, grupos):
+    from optimizador import flota_minima
+    if not grupos:       # obliga a usar la cota sencilla
+        monkeypatch.setattr(flota_minima, "_TOPE_GRUPOS", 0)
+    esc = _escenario_flota(escenario, semilla, carreteras)
+    km = matriz_escenario(esc)
+    servibles = [p for i, p in enumerate(esc.pedidos) if evaluar_viaje([i], esc, km).factible]
+    esc = replace(esc, pedidos=servibles)
+    assert len(servibles) >= 3, "el escenario de prueba debe tener suficientes pedidos"
+    km = matriz_escenario(esc)
+    minimo, coste_minimo = _flota_fuerza_bruta(esc, km)
+
+    cota = flota_minima.cota_camiones(esc, km, 20)
+    assert cota is not None and cota <= minimo, "la cota nunca puede superar el mínimo real"
+
+    viajes, camiones, info = flota_minima.resolver_flota(esc, km, segundos=8)
+    _comprobar_calendario(viajes, camiones, esc)
+    assert len(camiones) >= minimo
+    coste = sum(v.coste_total for v in viajes)
+    assert info["cota_coste"] <= coste_minimo + 0.02 and coste >= coste_minimo - 0.02
+    if info["flota_optima"]:
+        assert len(camiones) == minimo
+    if info["margen_pct"] == 0:
+        assert coste == pytest.approx(coste_minimo, abs=0.05)
+
+
+def _viajes_sueltos(base: Escenario, semilla: int) -> list:
+    """Seis viajes de un pedido, con horas de salida y plazos distintos."""
+    esc = _escenario_aleatorio(base, semilla, n=6)
+    km = matriz_escenario(esc)
+    return [v for v in (evaluar_viaje([i], esc, km) for i in range(6)) if v.factible]
+
+
+@pytest.mark.parametrize("usar_recocido", [True, False])
+@pytest.mark.parametrize("semilla", range(4))
+def test_repartir_encuentra_el_minimo_de_camiones(escenario, monkeypatch, semilla, usar_recocido):
+    from optimizador import flota_minima
+    if not usar_recocido:
+        monkeypatch.setattr(flota_minima, "_recocido", lambda *a: None)
+    viajes = _viajes_sueltos(escenario, semilla)
+    params, n = escenario.params, len(viajes)
+    assert n >= 4
+
+    def posible(m: int) -> bool:
+        """Prueba todos los órdenes; cada viaje va al primer camión libre que pueda hacerlo a tiempo."""
+        for reparto in product(range(m), repeat=n):
+            grupos = [[i for i in range(n) if reparto[i] == c] for c in range(m)]
+            if all(any(flota_minima._programar([viajes[i] for i in o], [list(range(len(o)))], params)
+                       for o in permutations(g)) for g in grupos if g):
+                return True
+        return False
+
+    minimo = next(m for m in range(1, n + 1) if posible(m))
+    plan, _ = flota_minima.repartir(viajes, params, minimo, 10)
+    assert plan is not None and len(plan[1]) <= minimo
+    assert all(v.factible for v in plan[0])
+    for indices in plan[1]:
+        for a, b in zip(indices, indices[1:]):
+            assert plan[0][b].salida >= plan[0][a].regreso + timedelta(hours=params.carga_h)
+    if minimo > 1:
+        assert flota_minima.repartir(viajes, params, minimo - 1, 2)[0] is None
+
+
+def test_flota_con_un_pedido_que_no_llega_a_tiempo(escenario):
+    esc = escenario
+    esc.pedidos[5] = replace(esc.pedidos[5], limite=LISTO + timedelta(hours=5))
+    sol = planificar(esc, "flota", segundos=5)
+    assert sorted(i for v in sol.viajes for i in v.ids_pedidos) == [1, 2, 3, 4, 5, 6]
+    assert sol.pedidos_fuera_plazo == 1
+    assert not sol.demostrado, "no puede afirmar que es óptima si un pedido llega tarde"
+
+
+def test_flota_sin_tiempo_devuelve_un_plan_valido(escenario):
+    from optimizador.flota_minima import resolver_flota
+    viajes, camiones, info = resolver_flota(escenario, matriz_escenario(escenario), segundos=0)
+    _comprobar_calendario(viajes, camiones, escenario)
+    assert info["camiones_minimos"] is None and not info["flota_optima"] and info["margen_pct"] is None
+
+
+def test_garantia_solo_afirma_lo_demostrado():
+    def texto(**info) -> str:
+        sol = Solucion("flota", [], [[], []], 0.0, info)
+        return f"{sol.demostrado} {sol.garantia}"
+    demostrada = texto(camiones_minimos=2, flota_optima=True, margen_pct=0.0)
+    assert demostrada.startswith("True 2 camiones es el mínimo demostrado") and "Ningún plan" in demostrada
+    intervalo = texto(camiones_minimos=1, flota_optima=False, margen_pct=0.001)
+    assert intervalo.startswith("False") and "entre 1 y 2" in intervalo
+    assert "0,01 %" in intervalo, "un margen pequeño no puede mostrarse como 0"
+    sin_cota = texto(camiones_minimos=None, flota_optima=False, margen_pct=None)
+    assert "sin mínimo demostrado" in sin_cota and "sin margen demostrado" in sin_cota
+    assert Solucion("ortools", [], [], 0.0, {}).garantia == ""
+
+
+@pytest.mark.parametrize("algoritmo", ["directo", "clarke-wright", "ortools", "columnas", "flota"])
 def test_planificar_sin_pedidos_fuera_de_plazo(escenario, algoritmo):
     sol = planificar(escenario, algoritmo, segundos=2)
     assert sol.pedidos_fuera_plazo == 0

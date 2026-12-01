@@ -5,7 +5,7 @@ Ejecutar con:  .venv/Scripts/streamlit run app.py
 Páginas (menú lateral):
     Simulación en tiempo real  Elige una planificación y una ruta y reprodúcela: el camión se mueve
                                por el mapa con su conductor, carga, velocidad, pausas y descansos.
-    Planificar                 Calcula una planificación nueva con uno de los cuatro algoritmos.
+    Planificar                 Calcula una planificación nueva con uno de los cinco algoritmos.
     Comparativa                Compara las planificaciones guardadas.
     Pedidos                    Pedidos con sus fechas de fabricación y caducidad.
     Flota y conductores        Camiones y conductores, y su trabajo en una planificación.
@@ -30,7 +30,8 @@ from optimizador.simulacion import cargar_rutas, carga_de_pedidos, datos_animaci
 st.set_page_config(page_title="IA DELIVERY · Planificador de rutas", page_icon="🚚", layout="wide")
 
 PLANTILLA = Path(__file__).parent / "interfaz" / "simulacion.html"
-ALGORITMOS = {"Mejor solución (generación de columnas)": "columnas", "OR-Tools": "ortools",
+ALGORITMOS = {"Flota mínima y menor coste": "flota",
+              "Menos viajes (generación de columnas)": "columnas", "OR-Tools": "ortools",
               "Clarke-Wright": "clarke-wright", "Envío directo (un camión por pedido)": "directo"}
 PAGINAS = ["🚚 Simulación en tiempo real", "🧭 Planificar", "📊 Comparativa", "📦 Pedidos",
            "👥 Flota y conductores", "⚙️ Parámetros", "🛒 Nuevo pedido"]
@@ -256,7 +257,7 @@ def pagina_planificar() -> None:
     st.caption(f"{sol.algoritmo} · {esc.tipo.nombre} · {sol.pedidos_fuera_plazo} pedidos fuera de plazo · "
                f"calculado en {sol.tiempo_calculo_s:.1f} s")
     if sol.garantia:
-        (st.success if sol.parametros_algoritmo["optimo"] else st.info)(sol.garantia)
+        (st.success if sol.demostrado else st.info)(sol.garantia)
     if id_plan:
         st.button(f"🚚 Ver la planificación {id_plan} en la simulación", on_click=ir_a_simulacion, args=(id_plan,))
     st.dataframe(pd.DataFrame([{

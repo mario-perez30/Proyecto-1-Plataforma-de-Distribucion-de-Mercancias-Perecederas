@@ -259,6 +259,29 @@ def _relajacion(n: int, columnas: list[Columna], fijo: float, viajes_min: int) -
     return objetivo.Value(), np.array([0.0] + [c.dual_value() for c in pedidos]), viajes.dual_value()
 
 
+def generar_columnas(d: Datos, columnas: dict[frozenset, Columna], fijo: float, viajes_min: int,
+                     fin: float) -> tuple[float, np.ndarray, float]:
+    """Resuelve la relajación lineal con todos los viajes posibles sin generarlos todos.
+
+    Añade a `columnas` los viajes que pueden mejorarla hasta que no queda ninguno.
+    Empieza con búsquedas rápidas (haz) y termina con una completa: sin ella, el
+    valor no sería una cota inferior. Lanza LimiteBusqueda si no le da tiempo.
+    """
+    haz: int | None = 2000
+    while True:
+        valor, duales, dual_viajes = _relajacion(d.n, list(columnas.values()), fijo, viajes_min)
+        nuevas, completo = generar_viajes(d, duales, fijo - dual_viajes, -_TOL, fin, haz=haz)
+        if not nuevas:
+            if completo:
+                return valor, duales, dual_viajes
+            haz = haz * 10 if haz and haz < 200_000 else None
+            continue
+        for ruta, coste, _ in sorted(nuevas, key=lambda x: x[2])[:600]:
+            clave = frozenset(ruta)
+            if clave not in columnas or coste < columnas[clave][1]:
+                columnas[clave] = (ruta, coste)
+
+
 def _reforzar(n: int, columnas: list[Columna], fijo: float, viajes_min: int, objetivo: float,
               fin: float) -> tuple[float, list[Columna]]:
     """Sube la cota de estas columnas con cortes y quita las que ya no pueden mejorar `objetivo`.
@@ -357,12 +380,16 @@ def _elegir(n: int, columnas: list[Columna], fijo: float, viajes_min: int, actua
 
 
 def resolver_columnas(esc: Escenario, km: list[list[float]], segundos: int = 30,
-                      coste_fijo_viaje: float = 10_000.0) -> tuple[list[list[int]], dict]:
+                      coste_fijo_viaje: float = 10_000.0,
+                      viajes_candidatos: list[list[int]] | None = None) -> tuple[list[list[int]], dict]:
     """Devuelve las secuencias de pedidos (índices de esc.pedidos) y la información de la búsqueda.
+
+    Si se pasa la lista `viajes_candidatos`, añade a ella los viajes más prometedores.
 
     Información: optimo (si está demostrado), viajes_minimos (cota del nº de
     viajes), cota_coste y margen_pct (coste mínimo demostrado con ese nº de
     viajes y cuánto podría bajar el coste real como mucho; None si no se conocen).
+    Con coste_fijo_viaje = 0, cota_coste vale para cualquier número de viajes.
     El tiempo es orientativo: se comprueba entre pasos.
     """
     fin = time.perf_counter() + segundos
@@ -403,20 +430,8 @@ def resolver_columnas(esc: Escenario, km: list[list[float]], segundos: int = 30,
             viajes_min = max(viajes_min, math.ceil(minimo - 1e-6))
             valor, duales, dual_viajes = _relajacion(d.n, lista, fijo, viajes_min)
         else:
-            haz: int | None = 2000
             fin_columnas = time.perf_counter() + 0.85 * (fin - time.perf_counter())
-            while True:
-                valor, duales, dual_viajes = _relajacion(d.n, list(columnas.values()), fijo, viajes_min)
-                nuevas, completo = generar_viajes(d, duales, fijo - dual_viajes, -_TOL, fin_columnas, haz=haz)
-                if not nuevas:
-                    if completo:
-                        break
-                    haz = haz * 10 if haz and haz < 200_000 else None
-                    continue
-                for ruta, coste, _ in sorted(nuevas, key=lambda x: x[2])[:600]:
-                    clave = frozenset(ruta)
-                    if clave not in columnas or coste < columnas[clave][1]:
-                        columnas[clave] = (ruta, coste)
+            valor, duales, dual_viajes = generar_columnas(d, columnas, fijo, viajes_min, fin_columnas)
         cota = valor - _TOL * (len(inicial) + 1)
     except LimiteBusqueda:
         pass
@@ -484,12 +499,15 @@ def resolver_columnas(esc: Escenario, km: list[list[float]], segundos: int = 30,
             if ultima:
                 break
 
+    if viajes_candidatos is not None:
+        ordenadas = list(columnas.values()) if cota is None else [c for _, c in con_reducido]
+        viajes_candidatos += [[indices[j - 1] for j in ruta] for ruta, _ in ordenadas[:_MAX_ELEGIR]]
     rutas = [[indices[j - 1] for j in ruta] for ruta, _ in mejor]
     viajes_ok = all(evaluar_viaje(r, esc, km).factible for r in rutas)
     info["viajes_minimos"] = viajes_min + len(aparte)
     if cota is not None and viajes_ok:
         info["optimo"] = bool(objetivo(mejor) <= cota + 0.01)
-        if len(mejor) == viajes_min or info["optimo"]:
+        if len(mejor) == viajes_min or info["optimo"] or fijo == 0:
             coste = sum(c for _, c in mejor)
             cota_coste = coste if info["optimo"] else cota - fijo * viajes_min
             extra = sum(individuales[i].coste_total for (i,) in aparte)
