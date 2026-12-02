@@ -47,6 +47,9 @@ En MySQL Workbench, abre y ejecuta **en este orden** cada script con el rayo (*E
 2. `database/02_mejoras_costes_flota.sql`
 3. `database/03_corregir_coordenadas.sql`
 4. `database/04_fechas_caducidad.sql`
+5. `database/05_flota_conductores.sql`
+6. `database/06_carreteras.sql`
+7. `database/07_matriz_carretera.sql`
 
 Desde la línea de comandos:
 
@@ -59,6 +62,8 @@ mysql -u root -p -N BDIADelivery < database/tests/probar_triggers.sql  # ídem
 ### Fechas de caducidad
 
 `Pedidos` guarda, calculadas a partir de sus líneas y productos, las columnas `FechaInicioFabricacion`, `FechaListoEnvio`, `FechaCaducidad`, `FechaLimiteEntrega` (caducidad menos el margen de seguridad) y `HorasDisponiblesReparto`, además de `NumLineas`, `UnidadesTotales` e `ImporteTotal`. Los triggers las recalculan al cambiar las líneas o la fecha del pedido. Si cambias los parámetros de caducidad en `ParametrosSistema`, ejecuta `CALL sp_RecalcularFechasPedidos(NULL);`. La vista `vw_LineasPedidoCaducidad` muestra la caducidad de cada línea y cuál limita el pedido.
+
+El supuesto de producción es inicio escalonado y fin sincronizado dentro de cada pedido (`CaducidadModoEnunciado = 0`). La fabricación más larga empieza al día siguiente del pedido. Cada línea comienza en `FechaListoEnvio` menos sus días de fabricación y todas terminan en `FechaListoEnvio`. La vida útil de cada línea empieza en esa fecha común de fin. La primera caducidad determina la caducidad del pedido. El margen de seguridad es de 24 horas por defecto. La vista `vw_LineasPedidoCaducidad` permite comprobar el inicio y fin de fabricación de cada producto.
 
 ## Optimizador de rutas
 
