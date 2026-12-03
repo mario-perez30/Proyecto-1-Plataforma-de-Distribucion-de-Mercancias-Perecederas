@@ -36,12 +36,14 @@ def matriz_escenario(esc: Escenario) -> list[list[float]]:
 
 
 def planificar(esc: Escenario, algoritmo: str = "flota", segundos: int = 60,
-               coste_fijo_viaje: float = 10_000.0) -> Solucion:
+               coste_fijo_viaje: float = 10_000.0, camiones_extra: int = 0) -> Solucion:
     """Calcula las rutas con el algoritmo elegido y asigna los viajes a camiones.
 
     algoritmo: "directo" (un camión por pedido, línea base), "clarke-wright", "ortools",
                "columnas" (los mejores viajes con penalización por viaje: ver columnas.py)
-               o "flota" (menos camiones y después menor coste: ver flota_minima.py).
+               o "flota" (menos camiones, después menor coste y después entregas lo antes
+               posible: ver flota_minima.py).
+    camiones_extra: solo con "flota", camiones de más sobre la flota mínima para entregar antes.
     """
     if algoritmo not in ALGORITMOS:
         raise ValueError(f"Algoritmo desconocido: {algoritmo}. Opciones: {', '.join(ALGORITMOS)}")
@@ -62,7 +64,7 @@ def planificar(esc: Escenario, algoritmo: str = "flota", segundos: int = 60,
     else:
         from .flota_minima import resolver_flota   # elige los viajes y ya los reparte entre los camiones
         coste_fijo_viaje = 0.0                     # este método no usa la penalización por viaje
-        viajes, camiones, info = resolver_flota(esc, km, segundos=segundos)
+        viajes, camiones, info = resolver_flota(esc, km, segundos=segundos, camiones_extra=camiones_extra)
 
     if algoritmo != "flota":
         # Horarios exactos; si un viaje no cumple plazos, se divide en viajes de un pedido

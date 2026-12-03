@@ -413,6 +413,73 @@ def test_flota_sin_tiempo_devuelve_un_plan_valido(escenario):
     assert info["camiones_minimos"] is None and not info["flota_optima"] and info["margen_pct"] is None
 
 
+def _espera_fuerza_bruta(viajes, params, m: int) -> float | None:
+    """Mínima Σ pedidos × espera (horas) probando todos los repartos y órdenes; None si no cabe."""
+    carga = timedelta(hours=params.carga_h)
+    mejor_de: dict[tuple, float | None] = {}
+
+    def camion(grupo: tuple) -> float | None:
+        if grupo not in mejor_de:
+            mejor = None
+            for orden in permutations(grupo):
+                libre, total = None, 0.0
+                for i in orden:
+                    v = viajes[i]
+                    salida = v.salida if libre is None else max(v.salida, libre + carga)
+                    espera = (salida - v.salida).total_seconds() / 3600
+                    if espera > v.holgura_h + 1e-9:
+                        break
+                    total += len(v.paradas) * espera
+                    libre = salida + (v.regreso - v.salida)
+                else:
+                    mejor = total if mejor is None else min(mejor, total)
+            mejor_de[grupo] = mejor
+        return mejor_de[grupo]
+
+    mejor = None
+    for reparto in product(range(m), repeat=len(viajes)):
+        partes = [camion(tuple(i for i in range(len(viajes)) if reparto[i] == c)) for c in range(m)]
+        if None not in partes:
+            mejor = sum(partes) if mejor is None else min(mejor, sum(partes))
+    return mejor
+
+
+@pytest.mark.parametrize("semilla", range(4))
+def test_adelantar_frente_a_fuerza_bruta(escenario, semilla):
+    from optimizador import flota_minima
+    viajes = _viajes_sueltos(escenario, semilla)
+    params = escenario.params
+    pedidos = sum(len(v.paradas) for v in viajes)
+    for m in (2, 3):
+        plan, _ = flota_minima.repartir(viajes, params, m, 5)
+        if plan is None:
+            continue
+        nuevo, cota = flota_minima.adelantar(viajes, plan, params, m, 10)
+        assert len(nuevo[1]) <= m and all(v.factible for v in nuevo[0])
+        for indices in nuevo[1]:
+            for a, b in zip(indices, indices[1:]):
+                assert nuevo[0][b].salida >= nuevo[0][a].regreso + timedelta(hours=params.carga_h)
+        antes, despues = flota_minima._espera(viajes, plan), flota_minima._espera(viajes, nuevo)
+        assert despues <= antes + 1e-9, "nunca puede empeorar el plan de partida"
+        optimo = _espera_fuerza_bruta(viajes, params, m) / pedidos
+        assert cota <= optimo + 1e-9, "la cota nunca puede superar el óptimo"
+        assert despues >= optimo - 1e-9
+        assert despues <= optimo + 2 / 60, "debe llegar al óptimo (salvo el redondeo a minutos)"
+
+
+def test_camiones_de_mas_adelantan_las_entregas_sin_cambiar_el_coste(escenario):
+    base = planificar(escenario, "flota", segundos=6)
+    extra = planificar(escenario, "flota", segundos=6, camiones_extra=1)
+    assert extra.num_camiones <= base.num_camiones + 1
+    assert extra.parametros_algoritmo["camiones_extra"] == extra.num_camiones - base.num_camiones
+    assert extra.coste_total == pytest.approx(base.coste_total)
+    assert extra.parametros_algoritmo["espera_media_h"] <= base.parametros_algoritmo["espera_media_h"] + 1e-9
+    assert extra.entrega_media_h <= base.entrega_media_h + 1e-9
+    assert extra.pedidos_fuera_plazo == 0 and extra.vida_util_minima_h > 0
+    if extra.parametros_algoritmo["camiones_extra"]:
+        assert f"más ({extra.num_camiones} en total)" in extra.garantia
+
+
 def test_garantia_solo_afirma_lo_demostrado():
     def texto(**info) -> str:
         sol = Solucion("flota", [], [[], []], 0.0, info)
@@ -425,6 +492,10 @@ def test_garantia_solo_afirma_lo_demostrado():
     sin_cota = texto(camiones_minimos=None, flota_optima=False, margen_pct=None)
     assert "sin mínimo demostrado" in sin_cota and "sin margen demostrado" in sin_cota
     assert Solucion("ortools", [], [], 0.0, {}).garantia == ""
+    con_extra = texto(camiones_minimos=2, flota_optima=True, margen_pct=0.0, camiones_extra=1,
+                      espera_media_h=4.04, espera_minima_h=3.99)
+    assert "1 camiones es el mínimo" in con_extra and "Se usa 1 más (2 en total)" in con_extra
+    assert "4,0 h" in con_extra and "no menos de 3,9 h" in con_extra, "la cota se redondea hacia abajo"
 
 
 @pytest.mark.parametrize("algoritmo", ["directo", "clarke-wright", "ortools", "columnas", "flota"])

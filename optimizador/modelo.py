@@ -148,6 +148,11 @@ class Viaje:
         return min((p.pedido.limite - p.llegada).total_seconds() / 3600 for p in self.paradas)
 
 
+def _coma(valor: float, decimales: int) -> str:
+    """Número con coma decimal, como se escribe en español."""
+    return f"{valor:.{decimales}f}".replace(".", ",")
+
+
 @dataclass
 class Solucion:
     """Resultado de una planificación."""
@@ -185,29 +190,41 @@ class Solucion:
     def garantia(self) -> str:
         """Qué se ha demostrado (solo con los algoritmos "flota" y "columnas"; si no, vacío).
 
-        Con "flota": el mínimo de camiones y cuánto podría bajar el coste como mucho,
-        comparado con cualquier plan, use los camiones que use.
+        Con "flota": el mínimo de camiones (sin contar los camiones de más), cuánto
+        podría bajar el coste como mucho, comparado con cualquier plan, use los
+        camiones que use, y la espera media de los pedidos con su cota.
         Con "columnas": el óptimo de su objetivo (penalización por viaje + coste real),
         sin incluir el número de camiones, que se calcula después.
         """
         info = self.parametros_algoritmo
         if "flota_optima" in info:
+            extra = info.get("camiones_extra", 0)
+            flota = self.num_camiones - extra          # sin los camiones de más
             minimo = info["camiones_minimos"]
             if info["flota_optima"]:
-                camiones = f"{self.num_camiones} camiones es el mínimo demostrado."
+                partes = [f"{flota} camiones es el mínimo demostrado."]
             elif minimo is None:
-                camiones = f"{self.num_camiones} camiones es lo mejor encontrado, sin mínimo demostrado."
-            elif minimo < self.num_camiones:
-                camiones = (f"{self.num_camiones} camiones es lo mejor encontrado; "
-                            f"el mínimo está entre {minimo} y {self.num_camiones}.")
+                partes = [f"{flota} camiones es lo mejor encontrado, sin mínimo demostrado."]
+            elif minimo < flota:
+                partes = [f"{flota} camiones es lo mejor encontrado; el mínimo está entre {minimo} y {flota}."]
             else:      # el mínimo no cuenta los pedidos que no pueden llegar a tiempo
-                camiones = f"{self.num_camiones} camiones, con algún pedido fuera de plazo."
+                partes = [f"{flota} camiones, con algún pedido fuera de plazo."]
+            if extra:
+                verbo = "Se usa" if extra == 1 else "Se usan"
+                partes.append(f"{verbo} {extra} más ({self.num_camiones} en total) para entregar antes.")
             if info["margen_pct"] is None:
-                return f"{camiones} Coste sin margen demostrado: prueba con más segundos."
-            if info["margen_pct"] == 0:
-                return f"{camiones} Ningún plan cuesta menos, use los camiones que use."
-            margen = f"{math.ceil(100 * info['margen_pct'] - 1e-9) / 100:.2f}".replace(".", ",")
-            return f"{camiones} El coste podría bajar como mucho un {margen} %."
+                partes.append("Coste sin margen demostrado: prueba con más segundos.")
+            elif info["margen_pct"] == 0:
+                partes.append("Ningún plan cuesta menos, use los camiones que use.")
+            else:
+                partes.append(f"El coste podría bajar como mucho un {_coma(math.ceil(100 * info['margen_pct'] - 1e-9) / 100, 2)} %.")
+            espera, minima = info.get("espera_media_h"), info.get("espera_minima_h")
+            if espera is not None:
+                frase = f"Los pedidos esperan de media {_coma(espera, 1)} h a que salga su viaje"
+                if minima is not None:     # hacia abajo, porque es una cota inferior
+                    frase += f"; con estos viajes y camiones, no menos de {_coma(math.floor(10 * minima) / 10, 1)} h"
+                partes.append(frase + ".")
+            return " ".join(partes)
         if "optimo" not in info:
             return ""
         if info["optimo"]:
@@ -218,6 +235,18 @@ class Solucion:
         margen = f"{info['margen_pct']:.2f}".replace(".", ",")
         return (f"{len(self.viajes)} viajes es el mínimo demostrado. "
                 f"Con ese número de viajes, el coste podría bajar como mucho un {margen} %.")
+
+    @property
+    def entrega_media_h(self) -> float:
+        """Horas medias desde que cada pedido está listo en el almacén hasta que se entrega."""
+        horas = [(p.llegada - p.pedido.listo).total_seconds() / 3600 for v in self.viajes for p in v.paradas]
+        return sum(horas) / len(horas) if horas else 0.0
+
+    @property
+    def vida_util_minima_h(self) -> float:
+        """Menor tiempo que le queda a un pedido hasta caducar cuando se entrega, en horas."""
+        horas = [(p.pedido.caducidad - p.llegada).total_seconds() / 3600 for v in self.viajes for p in v.paradas]
+        return min(horas) if horas else 0.0
 
     @property
     def pedidos_fuera_plazo(self) -> int:

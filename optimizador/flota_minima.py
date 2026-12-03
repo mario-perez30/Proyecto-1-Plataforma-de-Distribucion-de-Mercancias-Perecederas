@@ -13,6 +13,9 @@ Pasos:
        simulado y, si no lo consigue, con CP-SAT.
     4. Si no lo consigue, cambia los viajes: elige los más baratos que dejan
        suficiente margen de tiempo y vuelve a intentar el reparto.
+    5. Con los viajes y camiones elegidos (mismo coste), CP-SAT reparte las
+       salidas para que los pedidos lleguen lo antes posible. Se pueden pedir
+       camiones de más para entregar antes.
 
 Cota inferior de camiones (cota_camiones). Si todos los pedidos están listos a
 la vez, los viajes de un camión anteriores al último tienen que terminar antes
@@ -214,14 +217,19 @@ def repartir(viajes: list[Viaje], params: Parametros, num_camiones: int, segundo
 def _elegir_viajes(columnas: dict[tuple[int, ...], Viaje], bloques: dict[tuple[int, ...], Bloque],
                    pedidos: list[int], ola: int, num_camiones: int, segundos: float, actual: set[frozenset],
                    margen: int | None = None,
-                   descartadas: tuple[list[tuple[int, ...]], ...] = ()) -> tuple[list[tuple[int, ...]], int] | None:
-    """Elige viajes que cubren todos los pedidos y dejan margen de tiempo: (rutas, margen en minutos).
+                   descartadas: tuple[list[tuple[int, ...]], ...] = ()
+                   ) -> tuple[tuple[list[tuple[int, ...]], int] | None, float]:
+    """Elige viajes que cubren todos los pedidos y dejan margen de tiempo.
 
-    No devuelve las combinaciones `descartadas`, que no se han podido repartir.
+    Devuelve ((rutas, margen en minutos) o None si no encuentra ninguna, techo).
+    Con margen = None, maximiza el margen, y el techo es el mayor margen posible
+    según CP-SAT (-inf si no hay ninguna combinación; inf si no se sabe). Si se
+    da un margen, busca el menor coste con ese margen, y el techo no se calcula
+    (inf). No devuelve las combinaciones `descartadas`, que no se han podido
+    repartir.
 
     El margen es lo que sobra en la desigualdad de la cota (ver arriba), contando
     solo los viajes que pueden empezar en la oleada mayor (`ola`).
-    Con margen = None lo maximiza. Si no, busca el menor coste con ese margen.
     """
     modelo = cp_model.CpModel()
     usa = {r: modelo.NewBoolVar("") for r in columnas}
@@ -232,11 +240,11 @@ def _elegir_viajes(columnas: dict[tuple[int, ...], Viaje], bloques: dict[tuple[i
             cubren[i].append(x)
     for i in pedidos:
         if not cubren[i]:
-            return None
+            return None, -math.inf
         modelo.AddExactlyOne(cubren[i])
     ultimo = {r: modelo.NewBoolVar("") for r in columnas if bloques[r][0] == ola}
     if not ultimo:
-        return None
+        return None, -math.inf
     for r, y in ultimo.items():
         modelo.AddImplication(y, usa[r])
     modelo.Add(sum(ultimo.values()) <= num_camiones)
@@ -251,11 +259,15 @@ def _elegir_viajes(columnas: dict[tuple[int, ...], Viaje], bloques: dict[tuple[i
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = max(segundos, 0.1)
     solver.parameters.num_workers = 8
-    if solver.Solve(modelo) not in _CON_SOLUCION:
-        return None
+    estado = solver.Solve(modelo)
+    if estado == cp_model.INFEASIBLE:
+        return None, -math.inf
+    techo = solver.BestObjectiveBound() if margen is None and estado != cp_model.UNKNOWN else math.inf
+    if estado not in _CON_SOLUCION:
+        return None, techo
     rutas = [r for r, x in usa.items() if solver.Value(x)]
     total = sum((bloques[r][1] - ola + bloques[r][2]) * solver.Value(y) for r, y in ultimo.items())
-    return rutas, total - sum(bloques[r][2] for r in rutas if r in ultimo)
+    return (rutas, total - sum(bloques[r][2] for r in rutas if r in ultimo)), techo
 
 
 def _grupos(d: Datos, fin: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -417,14 +429,25 @@ def _con_otros_viajes(esc: Escenario, km: list[list[float]], candidatos: list[li
         return _elegir_viajes(columnas, bloques, pedidos, ola, num_camiones, segundos, actual, margen,
                               tuple(descartadas))
 
-    maximo = elegir(min(15.0, 0.15 * queda()))
-    if maximo is None or maximo[1] < 0:
-        return None
+    # Primero, el mayor margen posible. Solo se abandona si está demostrado que es negativo:
+    # un margen negativo encontrado en poco tiempo no significa que no haya otro mejor.
+    tiempo = min(15.0, 0.15 * queda())
+    while True:
+        maximo, techo = elegir(tiempo)
+        if techo < 0:
+            return None
+        if maximo is not None and maximo[1] >= 0:
+            break
+        if queda() <= 1:
+            return None
+        tiempo = min(2 * tiempo, 0.5 * queda())
     # Mucho margen facilita el reparto; poco margen permite viajes más baratos. Cada
     # combinación que no se puede repartir se descarta y se prueba otra.
     fracciones = [0.9, 0.5, 0.0]
     while queda() > 0.5 and len(descartadas) <= _MAX_INTENTOS:
-        eleccion = elegir(min(20.0, 0.25 * queda()), int(fracciones[0] * maximo[1]))
+        eleccion, _ = elegir(min(20.0, 0.25 * queda()), int(fracciones[0] * maximo[1]))
+        if eleccion is None and maximo[0] not in descartadas:
+            eleccion = maximo            # no ha dado tiempo a encontrar otra: se prueba la de mayor margen
         if eleccion is None:             # ya no hay (o no da tiempo a encontrar) más combinaciones con ese margen
             fracciones.pop(0)
             if not fracciones:
@@ -438,18 +461,102 @@ def _con_otros_viajes(esc: Escenario, km: list[list[float]], candidatos: list[li
     return None
 
 
-def resolver_flota(esc: Escenario, km: list[list[float]], segundos: float = 120) -> tuple[list[Viaje], list[list[int]], dict]:
+def _espera(viajes: list[Viaje], plan: Plan) -> float:
+    """Espera media de los pedidos, en horas: desde que su viaje podría salir hasta que sale."""
+    total = sum(len(v.paradas) * (p.salida - v.salida).total_seconds() / 3600 for v, p in zip(viajes, plan[0]))
+    return total / max(1, sum(len(v.paradas) for v in viajes))
+
+
+def _cota_espera(viajes: list[Viaje], carga_h: float, num_camiones: int) -> float:
+    """Cota inferior de la espera media (horas) con num_camiones, sin tener en cuenta los plazos.
+
+    Cota de Eastman, Even e Itai (1964) con los viajes que pueden salir a la vez
+    (los de la oleada mayor). Quitar viajes nunca reduce la espera de los demás.
+    Usa las duraciones exactas: con las redondeadas de CP-SAT no sería válida.
+    """
+    pedidos = [len(v.paradas) for v in viajes]
+    ola = Counter(v.salida for v in viajes).most_common(1)[0][0]
+    grupo = [((v.regreso - v.salida).total_seconds() / 3600 + carga_h, w)
+             for v, w in zip(viajes, pedidos) if v.salida == ola]
+    t = una_maquina = 0
+    for duracion, w in sorted(grupo, key=lambda x: x[0] / x[1]):      # orden de Smith: óptimo en un camión
+        t += duracion
+        una_maquina += w * t
+    suma = sum(w * duracion for duracion, w in grupo)
+    finales = una_maquina / num_camiones + (num_camiones - 1) / (2 * num_camiones) * suma
+    return max(0.0, finales - suma) / sum(pedidos)
+
+
+def adelantar(viajes: list[Viaje], plan: Plan, params: Parametros, num_camiones: int,
+              segundos: float) -> tuple[Plan, float | None]:
+    """Reparte los mismos viajes entre num_camiones para que los pedidos esperen lo menos posible.
+
+    Minimiza Σ pedidos del viaje × (salida - primera salida posible). El coste no
+    cambia, porque solo depende de los viajes. Parte del plan dado, así que el
+    resultado nunca es peor. Devuelve el plan y una cota inferior de la espera
+    media en horas (None si no se calcula). Los minutos se redondean de forma
+    prudente y después se vuelven a calcular los horarios exactos.
+    """
+    if not viajes or num_camiones < len(plan[1]):
+        return plan, None
+    origen = min(v.salida for v in viajes)
+    bloques = [_bloque(v, origen, params.carga_h) for v in viajes]
+    pedidos = [len(v.paradas) for v in viajes]
+    cota = _cota_espera(viajes, params.carga_h, num_camiones)
+
+    modelo = cp_model.CpModel()
+    lleva = [[modelo.NewBoolVar("") for _ in range(num_camiones)] for _ in viajes]
+    inicio = [modelo.NewIntVar(primero, ultimo, "") for primero, ultimo, _ in bloques]
+    for i in range(len(viajes)):
+        modelo.AddExactlyOne(lleva[i])
+    for c in range(num_camiones):
+        modelo.AddNoOverlap([modelo.NewOptionalFixedSizeIntervalVar(inicio[i], bloques[i][2], lleva[i][c], "")
+                             for i in range(len(viajes))])
+    for c, indices in enumerate(plan[1]):        # solución de partida: el plan actual
+        for k in indices:
+            for otro in range(num_camiones):
+                modelo.AddHint(lleva[k][otro], otro == c)
+            salida = (plan[0][k].salida - origen).total_seconds() / 60 - params.carga_h * 60
+            modelo.AddHint(inicio[k], min(max(round(salida), bloques[k][0]), bloques[k][1]))
+    modelo.Minimize(sum(w * (s - b[0]) for w, s, b in zip(pedidos, inicio, bloques)))
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = max(segundos, 0.1)
+    solver.parameters.num_workers = 8
+    estado = solver.Solve(modelo)
+    if estado not in _CON_SOLUCION:
+        return plan, cota
+    # La cota de CP-SAT no se usa: es de un problema con horas redondeadas, algo más difícil que el real
+    camiones = [sorted((i for i in range(len(viajes)) if solver.Value(lleva[i][c])),
+                       key=lambda i: solver.Value(inicio[i])) for c in range(num_camiones)]
+    nuevo = _programar(viajes, [c for c in camiones if c], params)
+    if nuevo is None or _espera(viajes, nuevo) > _espera(viajes, plan) + 1e-9:
+        return plan, cota
+    return nuevo, cota
+
+
+def resolver_flota(esc: Escenario, km: list[list[float]], segundos: float = 120,
+                   camiones_extra: int = 0) -> tuple[list[Viaje], list[list[int]], dict]:
     """Devuelve los viajes con su salida, los viajes de cada camión y la información de la búsqueda.
 
     Información: camiones_minimos (cota inferior o None), flota_optima (si el
     número de camiones está demostrado), cota_coste (ningún plan cuesta menos,
-    use los camiones que use) y margen_pct (cuánto podría bajar el coste como
-    mucho; None si no se conoce). El tiempo es orientativo.
+    use los camiones que use), margen_pct (cuánto podría bajar el coste como
+    mucho; None si no se conoce), camiones_extra, espera_media_h (horas que
+    esperan de media los pedidos desde que su viaje podría salir),
+    espera_sin_adelantar_h (la misma espera antes del último paso, con la flota
+    mínima) y espera_minima_h (cota de esa espera con estos viajes y camiones, o None).
+    El tiempo es orientativo.
+
+    Con camiones_extra > 0, después de buscar la flota mínima se usan esos
+    camiones de más para que los pedidos lleguen antes.
     """
     fin = time.perf_counter() + segundos
+    # Para adelantar las entregas al final. Es poco tiempo: lo primero son los camiones, y
+    # CP-SAT parte del reparto ya encontrado
+    reserva = min(10.0, 0.1 * segundos)
 
     def queda() -> float:
-        return fin - time.perf_counter()
+        return fin - reserva - time.perf_counter()
 
     candidatos: list[list[int]] = []
     rutas, info_coste = resolver_columnas(esc, km, segundos=0.4 * segundos, coste_fijo_viaje=0.0,
@@ -462,11 +569,17 @@ def resolver_flota(esc: Escenario, km: list[list[float]], segundos: float = 120)
         objetivo = len(plan[1]) - 1
         nuevo, _ = repartir(viajes, esc.params, objetivo, min(15.0, 0.25 * queda()))
         if nuevo is None:
-            cambio = _con_otros_viajes(esc, km, candidatos, viajes, objetivo, fin)
+            cambio = _con_otros_viajes(esc, km, candidatos, viajes, objetivo, fin - reserva)
             if cambio is None:
                 break
             viajes, nuevo = cambio
         plan = nuevo
+
+    # Último paso: con los mismos viajes (mismo coste), que los pedidos lleguen lo antes posible
+    flota = len(plan[1])
+    espera_inicial = _espera(viajes, plan)
+    plan, espera_minima = adelantar(viajes, plan, esc.params, flota + max(0, camiones_extra),
+                                    max(0.5, fin - time.perf_counter()))
 
     coste = sum(v.coste_total for v in plan[0])
     cota_coste = info_coste["cota_coste"]
@@ -476,8 +589,14 @@ def resolver_flota(esc: Escenario, km: list[list[float]], segundos: float = 120)
         margen = 0.0 if diferencia <= 0.02 else math.ceil(1e5 * diferencia / coste) / 1000
     info = {
         "camiones_minimos": cota,
-        "flota_optima": cota is not None and len(plan[1]) <= cota and all(v.factible for v in plan[0]),
+        "flota_optima": cota is not None and flota <= cota and all(v.factible for v in plan[0]),
         "cota_coste": cota_coste,
         "margen_pct": margen,
+        "camiones_extra": len(plan[1]) - flota,
+        "espera_media_h": round(_espera(viajes, plan), 2),
+        "espera_sin_adelantar_h": round(espera_inicial, 2),     # antes del último paso
+
+        # Hacia abajo: es una cota inferior
+        "espera_minima_h": None if espera_minima is None else math.floor(100 * espera_minima) / 100,
     }
     return plan[0], plan[1], info

@@ -3,6 +3,7 @@
 Ejemplos:
     python -m optimizador                                  # flota mínima, escenario 1, camión 12 t
     python -m optimizador --tipo 3 --segundos 180          # más tiempo para el tráiler
+    python -m optimizador --camiones-extra 1               # un camión de más para entregar antes
     python -m optimizador --algoritmo todos --tipo 2       # compara los cinco algoritmos
     python -m optimizador --algoritmo clarke-wright --no-guardar
 """
@@ -27,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--algoritmo", choices=(*ALGORITMOS, "todos"), default="flota")
     ap.add_argument("--segundos", type=int, default=60,
                     help="Tiempo máximo aproximado: en total con 'flota' y 'columnas', por oleada con 'ortools'")
+    ap.add_argument("--camiones-extra", type=int, default=0,
+                    help="Solo con 'flota': camiones de más sobre la flota mínima para entregar antes")
     ap.add_argument("--no-guardar", action="store_true", help="No guarda la planificación en la BD")
     args = ap.parse_args(argv)
 
@@ -36,16 +39,17 @@ def main(argv: list[str] | None = None) -> int:
         esc = cargar_escenario(conn, args.escenario, args.tipo)
         print(f"Escenario {esc.id}: {len(esc.pedidos)} pedidos · camión: {esc.tipo.nombre}\n")
         cab = f"{'Algoritmo':<14}{'Camiones':>9}{'Viajes':>8}{'Km':>11}{'Coste':>13}{'Externo':>13}" \
-              f"{'Ahorro':>12}{'CO2 (t)':>9}{'Fuera plazo':>12}{'Tiempo':>9}{'Plan':>6}"
+              f"{'Ahorro':>12}{'CO2 (t)':>9}{'Fuera plazo':>12}{'Entrega h':>10}{'Tiempo':>9}{'Plan':>6}"
         print(cab)
         print("-" * len(cab))
         for alg in algoritmos:
-            sol = planificar(esc, alg, segundos=args.segundos)
+            sol = planificar(esc, alg, segundos=args.segundos, camiones_extra=args.camiones_extra)
             id_plan = "-" if args.no_guardar else guardar_solucion(conn, esc, sol)
             print(f"{alg:<14}{sol.num_camiones:>9}{len(sol.viajes):>8}{sol.km_total:>11,.0f}"
                   f"{_euros(sol.coste_total):>13}{_euros(sol.coste_externalizado):>13}"
                   f"{_euros(sol.coste_externalizado - sol.coste_total):>12}{sol.kg_co2 / 1000:>9.1f}"
-                  f"{sol.pedidos_fuera_plazo:>12}{sol.tiempo_calculo_s:>8.1f}s{id_plan!s:>6}".replace(",", "."))
+                  f"{sol.pedidos_fuera_plazo:>12}{sol.entrega_media_h:>10.1f}"
+                  f"{sol.tiempo_calculo_s:>8.1f}s{id_plan!s:>6}".replace(",", "."))
             if sol.garantia:
                 print(f"{'':<14}{sol.garantia}")
     finally:
