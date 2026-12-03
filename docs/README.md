@@ -4,6 +4,8 @@ Aquí se guardan las versiones exportadas de la memoria del proyecto (Markdown, 
 
 La memoria sigue los entregables del enunciado: requisitos, casos de uso, arquitectura, especificaciones técnicas, pruebas, análisis de rendimiento y manual de usuario.
 
+La [prueba de carga de 500 pedidos](prueba_carga_500_pedidos.md) reúne el procedimiento y los resultados para el apartado de pruebas y rendimiento.
+
 ## Exportar la memoria a Word
 
 1. En Claude Docs, exportar el documento a Word.
