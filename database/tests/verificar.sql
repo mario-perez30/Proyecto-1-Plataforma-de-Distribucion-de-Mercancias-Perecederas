@@ -70,4 +70,10 @@ UNION ALL SELECT 'TramosCarretera: 127 x 127 puntos', (SELECT COUNT(*) FROM Tram
 UNION ALL SELECT 'Todos los tramos distintos tienen km y tiempo',
     (SELECT COUNT(*) FROM TramosCarretera WHERE PuntoOrigen <> PuntoDestino AND (Km <= 0 OR MinutosCamion <= 0)) = 0
 UNION ALL SELECT 'Velocidad media del camion entre 40 y 90 km/h',
-    (SELECT AVG(Km / (MinutosCamion / 60)) FROM TramosCarretera WHERE PuntoOrigen <> PuntoDestino) BETWEEN 40 AND 90;
+    (SELECT AVG(Km / (MinutosCamion / 60)) FROM TramosCarretera WHERE PuntoOrigen <> PuntoDestino) BETWEEN 40 AND 90
+-- 08: trafico, horarios y conduccion semanal
+UNION ALL SELECT 'Parametros de trafico, horarios y conduccion semanal: 11',
+    (SELECT COUNT(*) FROM ParametrosSistema WHERE Clave LIKE 'Trafico%' OR Clave IN ('UsarHorariosDestino',
+     'ConduccionMaxSemanalH', 'ConduccionMaxBisemanalH', 'DescansoSemanalMinH', 'JornadasMaxSinDescansoSemanal')) = 11
+UNION ALL SELECT 'Horario de los destinos con apertura antes del cierre',
+    (SELECT COUNT(*) FROM Destinos WHERE HoraApertura >= HoraCierre) = 0;

@@ -442,6 +442,8 @@ def pagina_planificar() -> None:
         ("Entrega media", f"{miles(sol.entrega_media_h, 1)}|h", "desde que el pedido está listo"),
         ("Entrega más tardía", f"{miles(max(entrega, default=0), 1)}|h"),
         ("Vida útil mínima al llegar", f"{miles(sol.vida_util_minima_h, 1)}|h", "el pedido que llega más justo"),
+        ("Conductores", str(sol.parametros_algoritmo.get("conductores_necesarios", "—")),
+         "con descansos y límites semanales"),
     ])
     if sol.garantia:
         if sol.demostrado:

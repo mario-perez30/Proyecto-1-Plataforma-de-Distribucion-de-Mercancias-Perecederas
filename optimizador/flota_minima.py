@@ -40,6 +40,7 @@ import math
 import random
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -61,11 +62,19 @@ Bloque = tuple[int, int, int]                 # primer inicio, último inicio y 
 Plan = tuple[list[Viaje], list[list[int]]]    # viajes con su salida y viajes de cada camión
 
 
-def _bloque(v: Viaje, origen: datetime, carga_h: float) -> Bloque:
-    """Bloque de tiempo de un viaje, redondeado de forma prudente a minutos."""
+def _bloque(v: Viaje, origen: datetime, carga_h: float, exacta: bool = True) -> Bloque:
+    """Bloque de tiempo de un viaje, redondeado de forma prudente a minutos.
+
+    La duración es la de salir lo antes posible. Con horarios o tráfico depende de
+    la hora de salida: el reparto la vuelve a calcular (ver repartir) y _programar
+    comprueba siempre los horarios exactos. Con exacta=False, la última hora de
+    inicio es aproximada (más rápida, para elegir entre muchos viajes candidatos).
+    """
     inicio = (v.salida - origen).total_seconds() / 60 - carga_h * 60
     primero = math.ceil(inicio - 1e-6)
-    ultimo = math.floor(inicio + v.holgura_h * 60 + 1e-6)
+    holgura = v.holgura_h if exacta or v.rigido else \
+        min((p.pedido.limite - p.llegada).total_seconds() / 3600 for p in v.paradas)
+    ultimo = math.floor(inicio + holgura * 60 + 1e-6)
     duracion = math.ceil((v.regreso - v.salida).total_seconds() / 60 + carga_h * 60 - 1e-6)
     return primero, max(primero, ultimo), duracion
 
@@ -89,24 +98,31 @@ def _programar(viajes: list[Viaje], camiones: list[list[int]], params: Parametro
     return resultado, camiones
 
 
-def _recocido(bloques: list[Bloque], num_camiones: int, segundos: float) -> list[list[int]] | None:
+def _recocido(bloques: list[Bloque], num_camiones: int, segundos: float,
+              vuelta: Callable[[int, int], int] | None = None) -> list[list[int]] | None:
     """Reparto por recocido simulado: los viajes de cada camión, en orden, o None si no lo encuentra.
 
     Mueve o intercambia viajes entre dos camiones para eliminar los retrasos.
     A veces acepta cambios peores, cada vez menos, para no quedarse atascado, y
     vuelve a empezar a aceptar más cuando acaba un ciclo.
+
+    vuelta(i, t): minuto en que el viaje i vuelve si empieza en el minuto t. Por
+    defecto t + duración; con horarios o tráfico depende de t.
     """
     rnd = random.Random(2026)
     regreso = [ultimo + duracion for _, ultimo, duracion in bloques]
+    if vuelta is None:
+        def vuelta(i: int, t: int) -> int:
+            return t + bloques[i][2]
 
     def retraso(indices: list[int]) -> int:
         """Minutos de retraso sobre la última hora de inicio, en orden de última hora de regreso."""
         t = total = 0
         for i in sorted(indices, key=regreso.__getitem__):
-            primero, ultimo, duracion = bloques[i]
+            primero, ultimo, _ = bloques[i]
             t = max(t, primero)
             total += max(0, t - ultimo)
-            t += duracion
+            t = vuelta(i, t)
         return total
 
     camiones: list[list[int]] = [[] for _ in range(num_camiones)]
@@ -168,7 +184,20 @@ def repartir(viajes: list[Viaje], params: Parametros, num_camiones: int, segundo
     origen = min(v.salida for v in viajes)
     bloques = [_bloque(v, origen, params.carga_h) for v in viajes]
     limite = time.perf_counter() + segundos
-    camiones = _recocido(bloques, num_camiones, 0.5 * segundos)
+    carga = timedelta(hours=params.carga_h)
+    memoria: dict[tuple[int, int], int] = {}
+
+    def vuelta(i: int, t: int) -> int:
+        """Minuto de vuelta del viaje i si empieza (carga incluida) en el minuto t; redondeado hacia arriba."""
+        v = viajes[i]
+        if v.rigido:
+            return t + bloques[i][2]
+        if (i, t) not in memoria:
+            regreso = v.regreso_si_sale(origen + timedelta(minutes=t) + carga)
+            memoria[(i, t)] = math.ceil((regreso - origen).total_seconds() / 60 - 1e-6)
+        return memoria[(i, t)]
+
+    camiones = _recocido(bloques, num_camiones, 0.5 * segundos, vuelta)
     plan = _programar(viajes, camiones, params) if camiones else None
     if plan:
         return plan, False
@@ -417,9 +446,9 @@ def _con_otros_viajes(esc: Escenario, km: list[list[float]], candidatos: list[li
         v = evaluar_viaje(list(r), esc, km)
         if v.factible:
             columnas[r] = v
-    bloques = {r: _bloque(v, origen, esc.params.carga_h) for r, v in columnas.items()}
+    bloques = {r: _bloque(v, origen, esc.params.carga_h, exacta=False) for r, v in columnas.items()}
     ola = Counter(bloques[(i,)][0] if (i,) in bloques else
-                  _bloque(evaluar_viaje([i], esc, km), origen, esc.params.carga_h)[0]
+                  _bloque(evaluar_viaje([i], esc, km), origen, esc.params.carga_h, exacta=False)[0]
                   for i in pedidos).most_common(1)[0][0]
     actual = {frozenset(r) for r in actuales}
 
@@ -472,11 +501,14 @@ def _cota_espera(viajes: list[Viaje], carga_h: float, num_camiones: int) -> floa
 
     Cota de Eastman, Even e Itai (1964) con los viajes que pueden salir a la vez
     (los de la oleada mayor). Quitar viajes nunca reduce la espera de los demás.
-    Usa las duraciones exactas: con las redondeadas de CP-SAT no sería válida.
+    Usa las duraciones mínimas exactas: con las redondeadas de CP-SAT no sería
+    válida. Con horarios o tráfico, la duración depende de la hora de salida; la
+    mínima (sin tráfico ni esperas) nunca la supera, así que la cota sigue valiendo.
     """
     pedidos = [len(v.paradas) for v in viajes]
     ola = Counter(v.salida for v in viajes).most_common(1)[0][0]
-    grupo = [((v.regreso - v.salida).total_seconds() / 3600 + carga_h, w)
+    grupo = [(v.duracion_minima_h if v.duracion_minima_h > 0 else
+              (v.regreso - v.salida).total_seconds() / 3600 + carga_h, w)
              for v, w in zip(viajes, pedidos) if v.salida == ola]
     t = una_maquina = 0
     for duracion, w in sorted(grupo, key=lambda x: x[0] / x[1]):      # orden de Smith: óptimo en un camión
@@ -561,7 +593,12 @@ def resolver_flota(esc: Escenario, km: list[list[float]], segundos: float = 120,
     candidatos: list[list[int]] = []
     rutas, info_coste = resolver_columnas(esc, km, segundos=0.4 * segundos, coste_fijo_viaje=0.0,
                                           viajes_candidatos=candidatos)
-    viajes = [evaluar_viaje(r, esc, km) for r in rutas]
+    viajes = []
+    for r in rutas:
+        # columnas.py elige con los tiempos sin esperas ni tráfico: si así un viaje ya no llega
+        # a tiempo, se divide en viajes de un pedido
+        v = evaluar_viaje(r, esc, km)
+        viajes += [v] if v.factible or len(r) == 1 else [evaluar_viaje([i], esc, km) for i in r]
     plan: Plan = asignar_flota(viajes, esc.params)
     cota = cota_camiones(esc, km, 0.6 * queda()) if viajes else None
 

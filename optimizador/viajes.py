@@ -10,7 +10,22 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from .modelo import Escenario, Parada, Pedido, Viaje
-from .tiempos import RelojConductor
+from .tiempos import RelojConductor, reloj_minimo
+
+
+def inicio_descarga(llegada: datetime, ped: Pedido, usar_horarios: bool = True) -> datetime:
+    """Primera hora desde `llegada` a la que se puede descargar entera dentro del horario del destino."""
+    if not usar_horarios or ped.apertura is None or ped.cierre is None:
+        return llegada
+    dia = llegada.date()
+    for _ in range(3):
+        apertura = datetime.combine(dia, ped.apertura)
+        cierre = datetime.combine(dia, ped.cierre)
+        inicio = max(llegada, apertura)
+        if inicio + timedelta(hours=ped.descarga_h) <= cierre:
+            return inicio
+        dia += timedelta(days=1)
+    return llegada                    # la descarga no cabe en el horario: no se espera
 
 
 def evaluar_viaje(secuencia: list[int], esc: Escenario, km: list[list[float]],
@@ -42,10 +57,13 @@ def evaluar_viaje(secuencia: list[int], esc: Escenario, km: list[list[float]],
         """Horas de conducción: por carretera real si hay datos; si no, a velocidad media constante."""
         return esc.horas[a][b] if esc.horas else km[a][b] / tipo.velocidad_kmh
 
+    horas_libres = 0.0               # horas de conducción sin tráfico (para la duración mínima)
     for tramo, (i, ped) in enumerate(zip(secuencia, pedidos)):
         d = km[nodo_ant][i + 1]
         reloj.tramo = tramo
-        reloj.conducir(horas(nodo_ant, i + 1))
+        reloj.conducir(horas(nodo_ant, i + 1), d)
+        horas_libres += horas(nodo_ant, i + 1)
+        reloj.esperar(inicio_descarga(reloj.t, ped, p.usar_horarios))
         llegada = reloj.t
         reloj.trabajar(ped.descarga_h, "descarga")
         paradas.append(Parada(pedido=ped, km_desde_anterior=d, llegada=llegada, salida=reloj.t))
@@ -56,10 +74,13 @@ def evaluar_viaje(secuencia: list[int], esc: Escenario, km: list[list[float]],
 
     d = km[nodo_ant][0]
     reloj.tramo = len(pedidos)
-    reloj.conducir(horas(nodo_ant, 0))
+    reloj.conducir(horas(nodo_ant, 0), d)
+    horas_libres += horas(nodo_ant, 0)
     km_total += d
 
     pernoctas = reloj.descansos_diarios
+    con_horario = p.usar_horarios and any(x.apertura is not None for x in pedidos)
+    rigido = p.trafico_factor <= 1 and not con_horario
     return Viaje(
         paradas=paradas,
         salida=salida,
@@ -80,11 +101,20 @@ def evaluar_viaje(secuencia: list[int], esc: Escenario, km: list[list[float]],
         factible=factible,
         motivo=motivo,
         eventos=reloj.eventos,
+        duracion_minima_h=p.carga_h + reloj_minimo(horas_libres, p) + sum(x.descarga_h for x in pedidos),
+        rigido=rigido,
+        resimular=None if rigido else (lambda nueva: evaluar_viaje(secuencia, esc, km, nueva)),
     )
 
 
 def desplazar_viaje(v: Viaje, nueva_salida: datetime) -> Viaje:
-    """Mismo viaje con todas sus horas desplazadas (el camión sale más tarde)."""
+    """Mismo viaje saliendo a otra hora.
+
+    Si es rígido, todas sus horas se desplazan por igual. Con horarios o tráfico
+    se vuelve a calcular, porque las esperas y la hora punta cambian.
+    """
+    if not v.rigido and v.resimular is not None:
+        return v.resimular(nueva_salida)
     delta = nueva_salida - v.salida
     paradas = [Parada(x.pedido, x.km_desde_anterior, x.llegada + delta, x.salida + delta) for x in v.paradas]
     fuera = [x.pedido.id for x in paradas if x.llegada > x.pedido.limite]
