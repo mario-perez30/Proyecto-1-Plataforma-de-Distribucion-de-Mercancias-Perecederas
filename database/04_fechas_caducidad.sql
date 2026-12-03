@@ -23,6 +23,8 @@
 -- Reglas (parámetros de ParametrosSistema):
 --   FechaInicioFabricacion = FechaPedido + DiasInicioFabricacion
 --   FechaListoEnvio        = FechaInicioFabricacion + máx. TiempoFabricacion
+--   En producción sincronizada, cada línea empieza tantos días antes de
+--   FechaListoEnvio como dura su fabricación. Todas terminan en FechaListoEnvio.
 --   FechaCaducidad:
 --     CaducidadModoEnunciado = 1 -> mín(FechaPedido + Fabricación + Caducidad)
 --     CaducidadModoEnunciado = 0 -> FechaListoEnvio + mín(CaducidadDias)
@@ -186,7 +188,9 @@ FROM (
          IF(fn_Parametro('CaducidadModoEnunciado') = 1,
             DATE_ADD(p.`FechaPedido`, INTERVAL pr.`TiempoFabricacionMedioDias` + pr.`CaducidadDias` DAY),
             CAST(DATE_ADD(p.`FechaListoEnvio`, INTERVAL pr.`CaducidadDias` DAY) AS DATETIME))           AS FechaCaducidadProducto,
-         p.`FechaCaducidad` AS FechaCaducidadPedido
+         p.`FechaCaducidad` AS FechaCaducidadPedido,
+         DATE_SUB(p.`FechaListoEnvio`, INTERVAL pr.`TiempoFabricacionMedioDias` DAY) AS FechaInicioFabricacionProducto,
+         p.`FechaListoEnvio` AS FechaFinFabricacionProducto
   FROM `LineasPedido` l
   JOIN `Pedidos` p              ON p.`IdPedido`    = l.`IdPedido`
   JOIN `Productos` pr           ON pr.`IdProducto` = l.`IdProducto`

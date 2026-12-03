@@ -54,6 +54,12 @@ UNION ALL SELECT 'Horas disponibles de reparto > 0 en todos los pedidos',
 UNION ALL SELECT 'vw_LineasPedidoCaducidad: 17689 filas', (SELECT COUNT(*) FROM vw_LineasPedidoCaducidad) = 17689
 UNION ALL SELECT 'Cada pedido tiene al menos una linea limitante',
     (SELECT COUNT(DISTINCT IdPedido) FROM vw_LineasPedidoCaducidad WHERE EsLimitante = 1) = 133
+UNION ALL SELECT 'Inicio escalonado y fin sincronizado por linea',
+    NOT EXISTS (SELECT 1 FROM vw_LineasPedidoCaducidad v JOIN Pedidos p ON p.IdPedido = v.IdPedido
+      WHERE v.FechaInicioFabricacionProducto < p.FechaInicioFabricacion
+         OR NOT (v.FechaFinFabricacionProducto <=> p.FechaListoEnvio)
+         OR NOT (DATEDIFF(v.FechaFinFabricacionProducto, v.FechaInicioFabricacionProducto) <=> v.TiempoFabricacionMedioDias)
+         OR NOT (DATE_ADD(v.FechaFinFabricacionProducto, INTERVAL v.CaducidadDias DAY) <=> v.FechaCaducidadSincronizada))
 -- 05_flota_conductores.sql
 UNION ALL SELECT 'Vehiculos: 70 (40 de 12 t, 20 de 18 t, 10 de 40 t)',
     (SELECT COUNT(*) FROM Vehiculos) = 70
