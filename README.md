@@ -28,6 +28,7 @@ database/
   05_flota_conductores.sql       70 camiones y 60 conductores ficticios
   06_carreteras.sql              Tablas de km/tiempos y trazados por carretera real
   07_matriz_carretera.sql        Matriz 127 x 127 por carretera (OSRM), generada
+  08_trafico_horarios.sql        Parámetros de tráfico, horarios de los destinos y conducción semanal
   original/script_sqlserver.sql  Export original de SQL Server (UTF-16), fuente de los scripts
   tests/verificar.sql            Comprobaciones de datos, vistas y costes
   tests/probar_triggers.sql      Prueba de los triggers (se deshace con ROLLBACK)
@@ -50,6 +51,7 @@ En MySQL Workbench, abre y ejecuta **en este orden** cada script con el rayo (*E
 5. `database/05_flota_conductores.sql`
 6. `database/06_carreteras.sql`
 7. `database/07_matriz_carretera.sql`
+8. `database/08_trafico_horarios.sql`
 
 Desde la línea de comandos:
 
@@ -84,6 +86,14 @@ Al final, con los mismos viajes y camiones (y, por tanto, el mismo coste), `flot
 `columnas` minimiza una penalización por viaje (10.000 €, que no es un coste real) más el coste real de los viajes. Si puede, **demuestra** que la solución es la óptima para ese objetivo. Si no, y ya usa el mínimo demostrado de viajes, indica cuánto podría bajar el coste como mucho. Si no tiene tiempo para calcularlo, lo dice. La demostración se refiere al modelo, con los km, tiempos y costes de la BD y cada viaje saliendo cuando todos sus pedidos están listos; no incluye el número de camiones. El método está explicado en `optimizador/columnas.py`.
 
 Un camión puede hacer varios viajes si llega a tiempo. Con los otros algoritmos, los viajes se reparten con un método rápido (*best fit*), que puede usar más camiones de los necesarios. Los horarios respetan el Reglamento (CE) 561/2006: pausa de 45 min cada 4,5 h y descanso de 11 h tras 9 h de conducción.
+
+Con el script 08, los horarios tienen en cuenta también:
+
+- **Horario de los destinos.** La descarga tiene que empezar y terminar entre `HoraApertura` y `HoraCierre`. Si el camión llega con el destino cerrado, espera: una espera de 11 h o más cuenta como descanso diario y una de 45 min o más como pausa; el resto se paga como trabajo.
+- **Tráfico.** No hay datos reales: los días laborables, de 7 a 10 y de 17 a 20 h, los primeros y últimos 15 km de cada tramo tardan 1,5 veces más. Los valores están en `ParametrosSistema`.
+- **Conducción semanal.** Los conductores se asignan sin pasar de 56 h por semana ni de 90 h en dos semanas, con descanso semanal de 45 h tras 6 jornadas (`optimizador/conductores.py`). La planificación indica cuántos conductores hacen falta.
+
+Con horarios o tráfico, un viaje ya no dura lo mismo salga a la hora que salga, así que cada vez que cambia su salida se vuelve a simular. Las cotas demostradas (camiones, coste y espera) se calculan sin horarios ni tráfico: siguen siendo válidas, porque esperar o ir más despacio solo puede alargar los viajes y subir el coste.
 
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # Windows

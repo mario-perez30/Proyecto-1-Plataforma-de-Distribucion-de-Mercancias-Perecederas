@@ -39,7 +39,8 @@ def main(argv: list[str] | None = None) -> int:
         esc = cargar_escenario(conn, args.escenario, args.tipo)
         print(f"Escenario {esc.id}: {len(esc.pedidos)} pedidos · camión: {esc.tipo.nombre}\n")
         cab = f"{'Algoritmo':<14}{'Camiones':>9}{'Viajes':>8}{'Km':>11}{'Coste':>13}{'Externo':>13}" \
-              f"{'Ahorro':>12}{'CO2 (t)':>9}{'Fuera plazo':>12}{'Entrega h':>10}{'Tiempo':>9}{'Plan':>6}"
+              f"{'Ahorro':>12}{'CO2 (t)':>9}{'Fuera plazo':>12}{'Entrega h':>10}{'Conduct.':>9}{'Tiempo':>9}" \
+              f"{'Plan':>6}"
         print(cab)
         print("-" * len(cab))
         for alg in algoritmos:
@@ -49,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
                   f"{_euros(sol.coste_total):>13}{_euros(sol.coste_externalizado):>13}"
                   f"{_euros(sol.coste_externalizado - sol.coste_total):>12}{sol.kg_co2 / 1000:>9.1f}"
                   f"{sol.pedidos_fuera_plazo:>12}{sol.entrega_media_h:>10.1f}"
+                  f"{sol.parametros_algoritmo.get('conductores_necesarios', '-')!s:>9}"
                   f"{sol.tiempo_calculo_s:>8.1f}s{id_plan!s:>6}".replace(",", "."))
             if sol.garantia:
                 print(f"{'':<14}{sol.garantia}")

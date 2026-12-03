@@ -7,7 +7,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
   :root { --tinta:#1C2321; --tenue:#6B7570; --linea:#D6D8D1; --suave:#EEEFEA; --fondo:#F5F5F2; --principal:#1F4E79;
-          --drive:#2B6CB0; --pause:#B7791F; --rest:#6B46C1; --unload:#2F855A; --load:#8A938E; --done:#9AA39E; --sup:#fff; }
+          --drive:#2B6CB0; --pause:#B7791F; --rest:#6B46C1; --unload:#2F855A; --load:#8A938E; --wait:#C05621; --done:#9AA39E; --sup:#fff; }
   * { box-sizing:border-box; }
   body { margin:0; color:var(--tinta); background:var(--fondo); font-family:"IBM Plex Sans", system-ui, sans-serif; font-size:13px; }
   .mono, .kpi .v, #reloj { font-family:"IBM Plex Mono", ui-monospace, monospace; font-variant-numeric:tabular-nums; }
@@ -99,19 +99,21 @@
     <div class="leyenda">
       <span style="--c:var(--load)">Carga en Mataró</span><span style="--c:var(--drive)">Conducción</span>
       <span style="--c:var(--pause)">Pausa 45 min</span><span style="--c:var(--rest)">Descanso diario 11 h</span>
-      <span style="--c:var(--unload)">Descarga</span>
+      <span style="--c:var(--unload)">Descarga</span><span style="--c:var(--wait)">Espera (destino cerrado)</span>
     </div>
   </div>
 </div>
 <script>
 const D = /*__DATOS__*/null;
-const COLORES = { conduccion:"#2B6CB0", pausa:"#B7791F", descanso:"#6B46C1", descarga:"#2F855A", carga:"#8A938E", fin:"#1C2321" };
+const COLORES = { conduccion:"#2B6CB0", pausa:"#B7791F", descanso:"#6B46C1", descarga:"#2F855A", carga:"#8A938E",
+                  espera:"#C05621", fin:"#1C2321" };
 const ICO_PLAY = '<svg viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z"/></svg>Reproducir';
 const ICO_PAUSA = '<svg viewBox="0 0 12 12"><path d="M2 1h3v10H2zM7 1h3v10H7z"/></svg>Pausa';
 // Camión visto desde arriba; se gira según el rumbo
 const CAMION_SVG = '<svg width="30" height="30" viewBox="0 0 30 30"><g id="rot"><rect x="5" y="9" width="15" height="12" rx="1.5" fill="#1C2321" stroke="#fff" stroke-width="1.5"/><rect x="20" y="10.5" width="6" height="9" rx="2" fill="#1F4E79" stroke="#fff" stroke-width="1.5"/></g></svg>';
 const NOMBRES = { conduccion:"Conduciendo", pausa:"Pausa obligatoria", descanso:"Descanso diario",
-                  descarga:"Descargando", carga:"Cargando en Mataró", fin:"Viaje terminado" };
+                  descarga:"Descargando", carga:"Cargando en Mataró", espera:"Esperando a que abra el destino",
+                  fin:"Viaje terminado" };
 const H = 3600000;
 const pad = n => String(n).padStart(2, "0");
 const fecha = ms => { const d = new Date(ms); return `${pad(d.getUTCDate())}/${pad(d.getUTCMonth()+1)} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
@@ -183,6 +185,7 @@ function estado(t) {
     if (e.tipo === "conduccion") { dia += (fin - e.inicio) / H; cont += (fin - e.inicio) / H; }
     if (e.tipo === "descanso" && e.fin <= t) { dia = 0; cont = 0; }
     if (e.tipo === "pausa" && e.fin <= t) cont = 0;
+    if (e.tipo === "espera" && e.fin <= t && e.fin - e.inicio >= 0.75 * H) cont = 0;   // espera de 45 min o más = pausa
     ev = e;
   }
   if (!ev || t >= T1) return { tipo: t >= T1 ? "fin" : "carga", tramo: t >= T1 ? pts.length - 2 : 0, f: t >= T1 ? 1 : 0, dia, cont };
