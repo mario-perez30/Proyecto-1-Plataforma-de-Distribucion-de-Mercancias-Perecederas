@@ -1,0 +1,157 @@
+{
+  "scenario": {
+    "commit": "9e26ec0c531d20bac2c238e4dd067fe518a8e955",
+    "source": "Versioned SQL scripts (in memory), OSRM matrix 07; no live database",
+    "seed": 50040,
+    "sha256": "81ed2957a68bb4ea799c4a5e4764270fecc1fc5d4b19eb0d54cdad07f3dd3cbe",
+    "orders": 500,
+    "lines": 50000,
+    "max_line_units": 500,
+    "max_order_units": 7893,
+    "catalog_destinations_by_country": {
+      "ES": 1380,
+      "PT": 75,
+      "AD": 45
+    },
+    "original_orders_by_country": {
+      "AD": 6,
+      "ES": 121,
+      "PT": 6
+    },
+    "original_destinations_by_country": {
+      "ES": 115,
+      "PT": 5,
+      "AD": 6
+    },
+    "matrix_destinations_by_country": {
+      "ES": 115,
+      "PT": 5,
+      "AD": 6
+    },
+    "matrix_total_rows": 16129,
+    "order_countries": {
+      "ES": 455,
+      "AD": 21,
+      "PT": 24
+    },
+    "destinations_by_country": {
+      "ES": 109,
+      "PT": 5,
+      "AD": 5
+    },
+    "required_directed_legs": 14280,
+    "missing_legs": 0,
+    "first_order": "2026-11-05T13:53:33.360000",
+    "simultaneous_pending_at": "2026-11-18T19:53:33.360000",
+    "first_ready": "2026-11-21T06:00:00",
+    "last_ready": "2026-12-04T06:00:00",
+    "first_deadline": "2026-11-27T00:00:00",
+    "last_deadline": "2026-12-10T00:00:00",
+    "vehicle_capacity": 33000,
+    "vehicle_purchase_price": 190000,
+    "test_drivers": 60,
+    "seeded_trailers": 10,
+    "security_margin_hours": 24,
+    "search_budget_seconds": 120
+  },
+  "results": [
+    {
+      "algorithm": "directo",
+      "vehicles": 53,
+      "trips": 500,
+      "km": 702311.86,
+      "delivery_cost": 987384.79,
+      "purchasing_cost": 10070000,
+      "outsourcing_cost": 708489.39,
+      "execution_seconds": 0.049,
+      "min_slack_minutes": 0.03,
+      "delivery_errors": {
+        "missing": 0,
+        "duplicates": 0,
+        "overloaded_trips": 0,
+        "early_loading": 0,
+        "late": 0,
+        "unassigned_or_duplicated_trip": 0,
+        "vehicle_overlap": 0,
+        "infeasible_trips": 0
+      },
+      "drivers_used": 60,
+      "trips_without_db_driver": 43,
+      "parameters": {
+        "segundos": 120,
+        "coste_fijo_viaje": 10000.0,
+        "id_tipo_vehiculo": 3
+      },
+      "trips_with_portugal": 24,
+      "trips_with_andorra": 21
+    },
+    {
+      "algorithm": "clarke-wright",
+      "vehicles": 19,
+      "trips": 79,
+      "km": 124908.6,
+      "delivery_cost": 183551.91,
+      "purchasing_cost": 3610000,
+      "outsourcing_cost": 708489.39,
+      "execution_seconds": 0.149,
+      "min_slack_minutes": 1.51,
+      "delivery_errors": {
+        "missing": 0,
+        "duplicates": 0,
+        "overloaded_trips": 0,
+        "early_loading": 0,
+        "late": 0,
+        "unassigned_or_duplicated_trip": 0,
+        "vehicle_overlap": 0,
+        "infeasible_trips": 0
+      },
+      "drivers_used": 24,
+      "trips_without_db_driver": 0,
+      "parameters": {
+        "segundos": 120,
+        "coste_fijo_viaje": 10000.0,
+        "id_tipo_vehiculo": 3
+      },
+      "trips_with_portugal": 7,
+      "trips_with_andorra": 5
+    },
+    {
+      "algorithm": "flota",
+      "vehicles": 16,
+      "trips": 79,
+      "km": 124908.6,
+      "delivery_cost": 183551.91,
+      "purchasing_cost": 3040000,
+      "outsourcing_cost": 708489.39,
+      "execution_seconds": 120.885,
+      "min_slack_minutes": 28.73,
+      "delivery_errors": {
+        "missing": 0,
+        "duplicates": 0,
+        "overloaded_trips": 0,
+        "early_loading": 0,
+        "late": 0,
+        "unassigned_or_duplicated_trip": 0,
+        "vehicle_overlap": 0,
+        "infeasible_trips": 0
+      },
+      "drivers_used": 22,
+      "trips_without_db_driver": 0,
+      "parameters": {
+        "segundos": 120,
+        "coste_fijo_viaje": 0.0,
+        "id_tipo_vehiculo": 3,
+        "camiones_minimos": 2,
+        "flota_optima": false,
+        "cota_coste": null,
+        "margen_pct": null,
+        "camiones_extra": 0,
+        "espera_media_h": 3.16,
+        "espera_sin_adelantar_h": 6.06,
+        "espera_minima_h": 0.0
+      },
+      "trips_with_portugal": 7,
+      "trips_with_andorra": 5
+    }
+  ]
+}

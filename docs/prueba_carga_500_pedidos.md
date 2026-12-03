@@ -28,4 +28,24 @@ El plan de 19 vehículos cubrió los 500 pedidos sin duplicados, sobrecargas, ca
 
 Al repetir la prueba con el script del repositorio se obtuvo la misma huella, el mismo número de vehículos y viajes y el mismo coste de reparto con `flota`. La nueva ordenación horaria dejó una holgura mínima de 135,26 minutos.
 
-La mejor flota factible hallada fue de 19 vehículos, con una cota inferior de dos. La inversión estimada para esa flota completa es de 3.610.000 €, a 190.000 € por vehículo. La validación con la red viaria del escenario transfronterizo queda pendiente.
+La mejor flota factible hallada fue de 19 vehículos, con una cota inferior de dos. La inversión estimada para esa flota completa es de 3.610.000 €, a 190.000 € por vehículo.
+
+## Aceptación transfronteriza
+
+En un escenario posterior de 500 pedidos (455 en España, 24 en Portugal y 21 en Andorra), la matriz OSRM del repositorio cubrió todos los tramos necesarios. El algoritmo `flota` encontró un plan factible de 16 vehículos y 79 viajes, con todas las entregas dentro de plazo y una cota inferior de dos vehículos.
+
+El simulador usa coordenadas generadas aleatoriamente y estima los tiempos de los camiones a partir de rutas de turismo de OSRM. La aceptación se limitó a validar la planificación en memoria. El acceso físico de los tráileres y el guardado y la reproducción del plan en Streamlit quedan fuera del alcance de esta prueba.
+
+### Repetición y presupuesto de adquisición
+
+La repetición del 3 de diciembre de 2026 usó los mismos pedidos, con la misma huella SHA-256, y la matriz OSRM versionada. Los 14.280 tramos dirigidos necesarios estaban disponibles. [Informe de la repetición en JSON](../analysis/resultados_transfronterizos_repeticion_2026-12-03.json)
+
+| Algoritmo | Vehículos | Viajes | Coste de reparto | Tiempo de cálculo | Viajes sin conductor |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Envío directo | 53 | 500 | 987.384,79 € | 0,05 s | 43 |
+| Clarke–Wright | 19 | 79 | 183.551,91 € | 0,15 s | 0 |
+| `flota` | **16** | **79** | **183.551,91 €** | **120,89 s** | **0** |
+
+Se reprodujo el plan de 16 vehículos y 79 viajes, con 124.908,60 km, 22 conductores de prueba y una holgura mínima de 28,73 minutos. El plan entregó cada pedido completo una vez, sin sobrecargas, cargas anticipadas, solapamientos ni retrasos. Con un presupuesto de búsqueda de 120 segundos, el mínimo de vehículos quedó entre 2 y 16.
+
+Para el presupuesto del simulador se toma como referencia una **flota de 16 tráileres de 40 t**. A 190.000 € por vehículo, adquirir la flota completa supone **3.040.000 €**, 570.000 € menos que adquirir los 19 vehículos del plan Clarke–Wright, con el mismo coste de reparto en esta muestra. Si ya hubiera 10 vehículos equivalentes disponibles, adquirir los 6 adicionales supondría 1.140.000 €. Los 10 vehículos incluidos en los datos de ejemplo son ficticios. El coste de reparto corresponde a los 500 pedidos de la prueba e incluye el coste fijo imputado por kilómetro.
