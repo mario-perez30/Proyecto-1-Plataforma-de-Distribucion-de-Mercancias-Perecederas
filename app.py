@@ -228,6 +228,11 @@ def pagina_planificar() -> None:
     segundos = c4.number_input("Segundos", 5, 300, 60, help="Tiempo máximo de búsqueda (aproximado). "
                                "Con OR-Tools, por cada grupo de pedidos listos a la vez. "
                                "Con el tráiler de 40 t, más tiempo puede dar un resultado mejor.")
+    extra = 0
+    if ALGORITMOS[alg_nombre] == "flota":
+        extra = st.number_input("Camiones de más, para entregar antes", 0, 10, 0,
+                                help="Después de buscar la flota mínima, se añaden estos camiones y se reparten "
+                                     "los mismos viajes para que los pedidos lleguen antes. El coste no cambia.")
     guardar = st.checkbox("Guardar la planificación (necesario para verla en la simulación)", value=True)
 
     if st.button("🧭 Calcular rutas", type="primary"):
@@ -235,7 +240,7 @@ def pagina_planificar() -> None:
             conn = conectar()
             try:
                 esc = cargar_escenario(conn, esc_sel["IdEscenario"], tipo_sel["IdTipoVehiculo"])
-                sol = planificar(esc, ALGORITMOS[alg_nombre], segundos=int(segundos))
+                sol = planificar(esc, ALGORITMOS[alg_nombre], segundos=int(segundos), camiones_extra=int(extra))
                 id_plan = guardar_solucion(conn, esc, sol) if guardar else None
             finally:
                 conn.close()
@@ -254,6 +259,13 @@ def pagina_planificar() -> None:
     k[4].metric("Frente a externalizar", euros(ahorro), delta="ahorro" if ahorro > 0 else "sobrecoste",
                 delta_color="normal" if ahorro > 0 else "inverse")
     k[5].metric("CO2", f"{sol.kg_co2 / 1000:.1f} t")
+    entrega = [(p.llegada - p.pedido.listo).total_seconds() / 3600 for v in sol.viajes for p in v.paradas]
+    e = st.columns(3)
+    e[0].metric("Entrega media", f"{sol.entrega_media_h:.1f} h",
+                help="Desde que el pedido está listo en el almacén hasta que se entrega")
+    e[1].metric("Entrega más tardía", f"{max(entrega, default=0):.1f} h")
+    e[2].metric("Vida útil mínima al llegar", f"{sol.vida_util_minima_h:.1f} h",
+                help="Lo que le queda hasta caducar al pedido que llega más justo")
     st.caption(f"{sol.algoritmo} · {esc.tipo.nombre} · {sol.pedidos_fuera_plazo} pedidos fuera de plazo · "
                f"calculado en {sol.tiempo_calculo_s:.1f} s")
     if sol.garantia:
