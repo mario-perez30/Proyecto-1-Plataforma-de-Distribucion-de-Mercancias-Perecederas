@@ -2,56 +2,94 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
-  :root { --bg:#ffffff; --panel:#f6f7f9; --ink:#1f2933; --quiet:#6b7280; --line:#e5e7eb;
-          --drive:#2563eb; --pause:#f59e0b; --rest:#7c3aed; --unload:#16a34a; --load:#64748b; --done:#9ca3af; }
-  * { box-sizing:border-box; font-family: "Source Sans Pro", system-ui, -apple-system, Segoe UI, sans-serif; }
-  body { margin:0; color:var(--ink); background:var(--bg); }
-  .wrap { display:grid; grid-template-columns: 1fr 330px; gap:12px; }
-  #mapa { height:470px; border-radius:12px; border:1px solid var(--line); }
-  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
-  .titulo { font-weight:700; font-size:15px; margin-bottom:2px; }
-  .sub { color:var(--quiet); font-size:12.5px; margin-bottom:10px; }
-  .estado { display:inline-block; padding:4px 10px; border-radius:999px; color:#fff; font-weight:700; font-size:13px; }
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
-  .kpi { background:#fff; border:1px solid var(--line); border-radius:10px; padding:7px 9px; }
-  .kpi .l { color:var(--quiet); font-size:11.5px; }
-  .kpi .v { font-weight:700; font-size:17px; }
-  .barra { height:6px; background:var(--line); border-radius:3px; margin-top:4px; overflow:hidden; }
+  :root { --tinta:#1C2321; --tenue:#6B7570; --linea:#D6D8D1; --suave:#EEEFEA; --fondo:#F5F5F2; --principal:#1F4E79;
+          --drive:#2B6CB0; --pause:#B7791F; --rest:#6B46C1; --unload:#2F855A; --load:#8A938E; --done:#9AA39E; --sup:#fff; }
+  * { box-sizing:border-box; }
+  body { margin:0; color:var(--tinta); background:var(--fondo); font-family:"IBM Plex Sans", system-ui, sans-serif; font-size:13px; }
+  .mono, .kpi .v, #reloj { font-family:"IBM Plex Mono", ui-monospace, monospace; font-variant-numeric:tabular-nums; }
+  .wrap { display:grid; grid-template-columns: 1fr 320px; border:1px solid var(--linea); border-radius:4px; overflow:hidden; background:var(--sup); }
+  #mapa { height:452px; background:#E8EAE5; }
+  .panel { border-left:1px solid var(--linea); display:flex; flex-direction:column; min-height:0; }
+  .panel header { padding:12px 14px 10px; border-bottom:1px solid var(--linea); }
+  .titulo { font-weight:600; font-size:14px; }
+  .sub { color:var(--tenue); font-size:12px; margin-top:2px; line-height:1.45; }
+  .estado-fila { padding:10px 14px; border-bottom:1px solid var(--linea); }
+  .estado { display:inline-flex; align-items:center; gap:7px; font-weight:600; font-size:13px; }
+  .estado::before { content:""; width:9px; height:9px; border-radius:2px; background:var(--c, var(--tinta)); }
+  #detalle { color:var(--tenue); font-size:12px; margin-top:3px; min-height:16px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; border-bottom:1px solid var(--linea); }
+  .kpi { padding:8px 14px; border-top:1px solid var(--suave); }
+  .kpi:nth-child(odd) { border-right:1px solid var(--suave); }
+  .kpi:nth-child(-n+2) { border-top:0; }
+  .kpi .l { color:var(--tenue); font-size:11.5px; }
+  .kpi .v { font-weight:500; font-size:15.5px; margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .barra { height:4px; background:var(--suave); border-radius:2px; margin-top:5px; overflow:hidden; }
   .barra > div { height:100%; background:var(--drive); }
-  .lista { margin-top:10px; font-size:12.5px; max-height:150px; overflow:auto; }
-  .lista div { display:flex; justify-content:space-between; gap:6px; padding:3px 0; border-bottom:1px dashed var(--line); }
-  .entregado { color:var(--done); text-decoration:line-through; }
-  .controles { display:flex; align-items:center; gap:10px; margin-top:10px; flex-wrap:wrap; }
-  button { border:1px solid var(--line); background:#fff; border-radius:8px; padding:6px 12px; cursor:pointer; font-weight:600; }
-  button.primario { background:#e11d48; border-color:#e11d48; color:#fff; }
-  select { border:1px solid var(--line); border-radius:8px; padding:6px; }
-  #reloj { font-weight:700; font-size:15px; min-width:150px; }
-  #linea { position:relative; height:26px; margin-top:10px; border-radius:6px; overflow:hidden; cursor:pointer; border:1px solid var(--line); }
-  #linea .seg { position:absolute; top:0; height:100%; }
-  #cursor { position:absolute; top:-2px; width:3px; height:30px; background:#111; }
-  .leyenda { display:flex; gap:14px; font-size:12px; color:var(--quiet); margin-top:6px; flex-wrap:wrap; }
-  .leyenda span::before { content:""; display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; background:var(--c); vertical-align:-1px; }
+  .lista { font-size:12px; overflow:auto; flex:1; max-height:150px; }
+  .lista div { display:flex; justify-content:space-between; gap:8px; padding:5px 14px; border-bottom:1px solid var(--suave); }
+  .lista div span:last-child { color:var(--tenue); white-space:nowrap; }
+  .entregado { color:var(--done); }
+  .entregado span:first-child { text-decoration:line-through; }
+  .barra-ctl { display:flex; align-items:center; gap:10px; padding:9px 12px; border-top:1px solid var(--linea); flex-wrap:wrap; background:var(--sup); }
+  button { font:inherit; font-weight:500; border:1px solid var(--linea); background:var(--sup); color:var(--tinta); border-radius:4px;
+           padding:5px 12px; cursor:pointer; display:inline-flex; align-items:center; gap:6px; }
+  button:hover { border-color:#AEB4AD; }
+  button.primario { background:var(--principal); border-color:var(--principal); color:#fff; min-width:108px; justify-content:center; }
+  button svg { width:12px; height:12px; fill:currentColor; }
+  label { color:var(--tenue); display:inline-flex; align-items:center; gap:6px; }
+  select { font:inherit; border:1px solid var(--linea); border-radius:4px; padding:4px 6px; background:var(--sup); color:var(--tinta); }
+  #reloj { font-weight:500; font-size:14px; margin-left:auto; }
+  #linea { position:relative; height:22px; margin:0 12px; border-radius:3px; overflow:hidden; cursor:pointer; background:var(--suave); }
+  #linea .seg { position:absolute; top:0; height:100%; border-right:1px solid #fff; }
+  #cursor { position:absolute; top:0; width:2px; height:100%; background:var(--tinta); box-shadow:0 0 0 1px #fff; }
+  .leyenda { display:flex; gap:16px; font-size:11.5px; color:var(--tenue); padding:7px 12px 10px; flex-wrap:wrap; }
+  .leyenda span::before { content:""; display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:6px; background:var(--c); vertical-align:-1px; }
+  .num { background:var(--sup); color:var(--tinta); border:1.5px solid var(--tinta); border-radius:50%; width:20px; height:20px; text-align:center;
+         line-height:17px; font-size:11px; font-weight:600; font-family:"IBM Plex Mono", monospace; }
+  .num.ok { background:var(--unload); border-color:var(--unload); color:#fff; }
+  .alm { width:14px; height:14px; background:var(--tinta); border:2px solid #fff; outline:1px solid var(--tinta); }
+  .leaflet-tooltip { font-family:"IBM Plex Sans", system-ui, sans-serif; font-size:12px; border-radius:3px; border:1px solid var(--linea); box-shadow:none; }
+  .leaflet-control-attribution { font-size:10px; }
   .camion { font-size:26px; line-height:26px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)); }
-  .num { background:#111; color:#fff; border-radius:50%; width:22px; height:22px; text-align:center; line-height:22px; font-size:12px; font-weight:700; border:2px solid #fff; }
-  .num.ok { background:var(--unload); }
+  /* Tema oscuro (la aplicación añade la clase al cuerpo) */
+  body.oscuro { --tinta:#E6E8E3; --tenue:#9AA39E; --linea:#343B38; --suave:#262C2A; --fondo:#151918; --principal:#4A8CC9; --sup:#1E2321; }
+  body.oscuro .leaflet-tile-pane { filter: brightness(.82) contrast(1.08); }
+  body.oscuro .leaflet-bar a, body.oscuro .leaflet-control-attribution { background:#1E2321; color:#E6E8E3; }
+  body.oscuro .leaflet-tooltip { background:#1E2321; color:#E6E8E3; border-color:#343B38; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <div>
     <div id="mapa"></div>
-    <div class="controles">
-      <button id="play" class="primario">▶ Reproducir</button>
-      <button id="reinicio">⟲ Reiniciar</button>
+  </div>
+  <div class="panel">
+    <header><div class="titulo" id="tit"></div><div class="sub" id="sub"></div></header>
+    <div class="estado-fila"><span class="estado" id="estado"></span><div id="detalle"></div></div>
+    <div class="grid">
+      <div class="kpi"><div class="l">Velocidad</div><div class="v" id="v_vel"></div></div>
+      <div class="kpi"><div class="l">Km recorridos</div><div class="v" id="v_km"></div></div>
+      <div class="kpi"><div class="l">Volante hoy</div><div class="v" id="v_dia"></div><div class="barra"><div id="b_dia"></div></div></div>
+      <div class="kpi"><div class="l">Volante seguido</div><div class="v" id="v_cont"></div><div class="barra"><div id="b_cont"></div></div></div>
+      <div class="kpi"><div class="l">Carga a bordo</div><div class="v" id="v_carga"></div><div class="barra"><div id="b_carga" style="background:var(--unload)"></div></div></div>
+      <div class="kpi"><div class="l">Próxima parada</div><div class="v" id="v_prox" style="font-family:inherit;font-size:13.5px"></div></div>
+    </div>
+    <div class="lista" id="lista"></div>
+  </div>
+  <div style="grid-column:1 / 3; border-top:1px solid var(--linea)">
+    <div class="barra-ctl">
+      <button id="play" class="primario"></button>
+      <button id="reinicio"><svg viewBox="0 0 12 12"><path d="M2 1h1.6v10H2zM10 1v10L4.4 6z"/></svg>Inicio</button>
       <label>Velocidad
         <select id="vel">
-          <option value="600">10 min / s</option>
-          <option value="3600" selected>1 h / s</option>
-          <option value="14400">4 h / s</option>
-          <option value="43200">12 h / s</option>
+          <option value="600">10 min por segundo</option>
+          <option value="3600" selected>1 h por segundo</option>
+          <option value="14400">4 h por segundo</option>
+          <option value="43200">12 h por segundo</option>
         </select>
       </label>
       <label><input type="checkbox" id="seguir" checked> Seguir al camión</label>
@@ -59,36 +97,25 @@
     </div>
     <div id="linea"><div id="cursor"></div></div>
     <div class="leyenda">
-      <span style="--c:var(--load)">Carga</span><span style="--c:var(--drive)">Conducción</span>
+      <span style="--c:var(--load)">Carga en Mataró</span><span style="--c:var(--drive)">Conducción</span>
       <span style="--c:var(--pause)">Pausa 45 min</span><span style="--c:var(--rest)">Descanso diario 11 h</span>
       <span style="--c:var(--unload)">Descarga</span>
     </div>
   </div>
-  <div class="panel">
-    <div class="titulo" id="tit"></div>
-    <div class="sub" id="sub"></div>
-    <span class="estado" id="estado"></span>
-    <div class="sub" id="detalle" style="margin:6px 0 0"></div>
-    <div class="grid">
-      <div class="kpi"><div class="l">Velocidad</div><div class="v" id="v_vel"></div></div>
-      <div class="kpi"><div class="l">Km recorridos</div><div class="v" id="v_km"></div></div>
-      <div class="kpi"><div class="l">Conducción hoy (máx. 9 h)</div><div class="v" id="v_dia"></div><div class="barra"><div id="b_dia"></div></div></div>
-      <div class="kpi"><div class="l">Conducción seguida (máx. 4,5 h)</div><div class="v" id="v_cont"></div><div class="barra"><div id="b_cont"></div></div></div>
-      <div class="kpi"><div class="l">Carga a bordo</div><div class="v" id="v_carga"></div><div class="barra"><div id="b_carga" style="background:var(--unload)"></div></div></div>
-      <div class="kpi"><div class="l">Próxima parada</div><div class="v" id="v_prox" style="font-size:14px"></div></div>
-    </div>
-    <div class="lista" id="lista"></div>
-  </div>
 </div>
 <script>
 const D = /*__DATOS__*/null;
-const COLORES = { conduccion:"#2563eb", pausa:"#f59e0b", descanso:"#7c3aed", descarga:"#16a34a", carga:"#64748b" };
+const COLORES = { conduccion:"#2B6CB0", pausa:"#B7791F", descanso:"#6B46C1", descarga:"#2F855A", carga:"#8A938E", fin:"#1C2321" };
+const ICO_PLAY = '<svg viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z"/></svg>Reproducir';
+const ICO_PAUSA = '<svg viewBox="0 0 12 12"><path d="M2 1h3v10H2zM7 1h3v10H7z"/></svg>Pausa';
+// Camión visto desde arriba; se gira según el rumbo
+const CAMION_SVG = '<svg width="30" height="30" viewBox="0 0 30 30"><g id="rot"><rect x="5" y="9" width="15" height="12" rx="1.5" fill="#1C2321" stroke="#fff" stroke-width="1.5"/><rect x="20" y="10.5" width="6" height="9" rx="2" fill="#1F4E79" stroke="#fff" stroke-width="1.5"/></g></svg>';
 const NOMBRES = { conduccion:"Conduciendo", pausa:"Pausa obligatoria", descanso:"Descanso diario",
                   descarga:"Descargando", carga:"Cargando en Mataró", fin:"Viaje terminado" };
 const H = 3600000;
 const pad = n => String(n).padStart(2, "0");
 const fecha = ms => { const d = new Date(ms); return `${pad(d.getUTCDate())}/${pad(d.getUTCMonth()+1)} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
-const num = (x, dec=0) => x.toLocaleString("es-ES", {minimumFractionDigits:dec, maximumFractionDigits:dec});
+const num = (x, dec=0) => x.toLocaleString("es-ES", {useGrouping:"always", minimumFractionDigits:dec, maximumFractionDigits:dec});
 
 // --- Mapa -------------------------------------------------------------------
 const mapa = L.map("mapa", { zoomControl:true });
@@ -97,8 +124,8 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
 const pts = D.puntos.map(p => L.latLng(p[0], p[1]));
 const aLL = q => L.latLng(q[0], q[1]);
 const rutaCompleta = D.tramos.flatMap(t => t.p.map(aLL));
-L.polyline(rutaCompleta, { color:"#94a3b8", weight:4, dashArray: D.carretera ? null : "6 8" }).addTo(mapa);
-const recorrido = L.polyline([], { color:"#e11d48", weight:5 }).addTo(mapa);
+L.polyline(rutaCompleta, { color:"#8A938E", weight:3, opacity:.8, dashArray: D.carretera ? null : "6 8" }).addTo(mapa);
+const recorrido = L.polyline([], { color:"#1F4E79", weight:4.5 }).addTo(mapa);
 mapa.fitBounds(L.latLngBounds(rutaCompleta).pad(0.1));
 // El iframe puede no tener aún su tamaño final: se recalcula y se vuelve a encuadrar
 setTimeout(() => { mapa.invalidateSize(); mapa.fitBounds(L.latLngBounds(rutaCompleta).pad(0.1)); }, 400);
@@ -114,18 +141,26 @@ function enTramo(tramo, f) {
            kf: T.kf[k] + (T.kf[k + 1] - T.kf[k]) * u, v: T.v[Math.min(k, T.v.length - 1)] };
 }
 const via = v => v >= 80 ? "autopista / autovía" : v >= 55 ? "carretera" : "zona urbana o tramo lento";
-L.marker(pts[0], { icon:L.divIcon({ className:"", html:'<div class="num" style="background:#e11d48;width:28px;height:28px;line-height:28px">M</div>', iconSize:[28,28] }) })
+L.marker(pts[0], { icon:L.divIcon({ className:"", html:'<div class="alm"></div>', iconSize:[14,14] }), zIndexOffset:500 })
   .addTo(mapa).bindTooltip("Mataró · almacén");
-const marcasParada = D.paradas.map((p, i) => L.marker(pts[i+1], { icon:L.divIcon({ className:"", html:`<div class="num">${p.orden}</div>`, iconSize:[22,22] }) })
+const marcasParada = D.paradas.map((p, i) => L.marker(pts[i+1], { icon:L.divIcon({ className:"", html:`<div class="num">${p.orden}</div>`, iconSize:[20,20] }) })
   .addTo(mapa).bindTooltip(`${p.orden}. ${p.ciudad} (${p.pais}) · pedido ${p.pedido} · ${num(p.unidades)} uds`));
 const camion = L.marker(pts[0], { icon:L.divIcon({ className:"camion", html:"🚚", iconSize:[28,28], iconAnchor:[14,14] }), zIndexOffset:1000 }).addTo(mapa);
+let rumbo = 0;
+function orientar(a, b) {
+  if (!a || !b || (a.lat === b.lat && a.lng === b.lng)) return;
+  const pa = mapa.latLngToLayerPoint(a), pb = mapa.latLngToLayerPoint(b);
+  rumbo = Math.atan2(pb.y - pa.y, pb.x - pa.x) * 180 / Math.PI;
+  const g = camion.getElement() && camion.getElement().querySelector("#rot");
+  if (g) g.setAttribute("transform", `rotate(${rumbo} 15 15)`);
+}
 
 const pos = (tramo, f) => enTramo(tramo, f).ll;
 // Puntos donde el conductor hace pausas y descansos
 D.eventos.filter(e => e.tipo === "pausa" || e.tipo === "descanso").forEach(e => {
-  L.circleMarker(pos(e.tramo, e.f0), { radius: e.tipo === "descanso" ? 7 : 5, color:"#fff", weight:2,
+  L.circleMarker(pos(e.tramo, e.f0), { radius: e.tipo === "descanso" ? 6 : 4.5, color:"#fff", weight:1.5,
     fillColor:COLORES[e.tipo], fillOpacity:1 }).addTo(mapa)
-    .bindTooltip(`${NOMBRES[e.tipo]} · ${fecha(e.inicio)} → ${fecha(e.fin)}`);
+    .bindTooltip(`${NOMBRES[e.tipo]} · ${fecha(e.inicio)} – ${fecha(e.fin)}`);
 });
 
 // --- Línea de tiempo -------------------------------------------------------
@@ -133,7 +168,7 @@ const T0 = D.inicio, T1 = D.fin, DUR = T1 - T0;
 const linea = document.getElementById("linea"), cursor = document.getElementById("cursor");
 D.eventos.forEach(e => { const s = document.createElement("div"); s.className = "seg";
   s.style.left = (100 * (e.inicio - T0) / DUR) + "%"; s.style.width = (100 * (e.fin - e.inicio) / DUR) + "%";
-  s.style.background = COLORES[e.tipo]; s.title = `${NOMBRES[e.tipo]} · ${fecha(e.inicio)} → ${fecha(e.fin)}`;
+  s.style.background = COLORES[e.tipo]; s.title = `${NOMBRES[e.tipo]} · ${fecha(e.inicio)} – ${fecha(e.fin)}`;
   linea.insertBefore(s, cursor); });
 linea.addEventListener("click", ev => { const r = linea.getBoundingClientRect();
   t = T0 + DUR * (ev.clientX - r.left) / r.width; pintar(); });
@@ -160,7 +195,9 @@ let t = T0, play = false, ultimo = null;
 function pintar() {
   const s = estado(t);
   const g = enTramo(s.tramo, s.f), p = g.ll;
+  const previo = camion.getLatLng();
   camion.setLatLng(p);
+  if (s.tipo === "conduccion") orientar(previo, p);
   recorrido.setLatLngs(D.tramos.slice(0, s.tramo).flatMap(x => x.p.map(aLL))
     .concat(D.tramos[s.tramo].p.slice(0, g.k + 1).map(aLL), [p]));
   if (document.getElementById("seguir").checked && play) mapa.panTo(p, { animate:false });
@@ -169,9 +206,9 @@ function pintar() {
   const aBordo = D.unidades - entregados.reduce((a, x) => a + x.unidades, 0);
   const prox = D.paradas.find(x => x.salida > t);
   const km = s.tipo === "fin" ? D.km_total : kmAntes(s.tramo) + g.kf * D.km_tramos[s.tramo];
-  document.getElementById("reloj").textContent = "🕒 " + fecha(t);
+  document.getElementById("reloj").textContent = fecha(t);
   const est = document.getElementById("estado");
-  est.textContent = NOMBRES[s.tipo]; est.style.background = s.tipo === "fin" ? "#111" : COLORES[s.tipo];
+  est.textContent = NOMBRES[s.tipo]; est.style.setProperty("--c", COLORES[s.tipo]);
   let det = "";
   if (s.ev && s.tipo !== "conduccion") det = `Hasta las ${fecha(s.ev.fin)}`;
   if (enDescarga) det = `Entregando el pedido ${enDescarga.pedido} en ${enDescarga.ciudad} · ${det}`;
@@ -180,9 +217,9 @@ function pintar() {
   document.getElementById("detalle").textContent = det;
   document.getElementById("v_vel").textContent = s.tipo === "conduccion" ? `${num(g.v)} km/h` : "0 km/h";
   document.getElementById("v_km").textContent = `${num(km)} / ${num(D.km_total)}`;
-  document.getElementById("v_dia").textContent = `${num(s.dia, 1)} h`;
+  document.getElementById("v_dia").textContent = `${num(s.dia, 1)} / ${num(D.params.max_diaria, 0)} h`;
   document.getElementById("b_dia").style.width = Math.min(100, 100 * s.dia / D.params.max_diaria) + "%";
-  document.getElementById("v_cont").textContent = `${num(s.cont, 1)} h`;
+  document.getElementById("v_cont").textContent = `${num(s.cont, 1)} / ${num(D.params.continua, 1)} h`;
   document.getElementById("b_cont").style.width = Math.min(100, 100 * s.cont / D.params.continua) + "%";
   document.getElementById("v_carga").textContent = `${num(aBordo)} uds`;
   document.getElementById("b_carga").style.width = (100 * aBordo / D.capacidad) + "%";
@@ -190,8 +227,8 @@ function pintar() {
   document.getElementById("lista").innerHTML = D.paradas.map(x => {
     const ok = x.salida <= t, margen = (x.limite - x.llegada) / H;
     const carga = x.carga.map(c => `${c.categoria} ${num(c.unidades)}`).join(", ");
-    return `<div class="${ok ? "entregado" : ""}" title="${carga}"><span>${x.orden}. ${x.ciudad} · ped. ${x.pedido} · ${num(x.unidades)} uds</span>`
-         + `<span>${ok ? "✔ entregado" : "llega " + fecha(x.llegada)} · margen ${num(margen)} h</span></div>`;
+    return `<div class="${ok ? "entregado" : ""}" title="${carga}"><span>${x.orden}. ${x.ciudad} · ped. ${x.pedido}</span>`
+         + `<span class="mono">${ok ? "entregado" : fecha(x.llegada)} · +${num(margen)} h</span></div>`;
   }).join("");
   marcasParada.forEach((m, i) => { const el = m.getElement(); if (el) el.firstChild.classList.toggle("ok", D.paradas[i].salida <= t); });
   cursor.style.left = `calc(${100 * (t - T0) / DUR}% - 1px)`;
@@ -201,7 +238,7 @@ function bucle(ahora) {
   if (play) {
     if (ultimo !== null) t = Math.min(T1, t + (ahora - ultimo) * Number(document.getElementById("vel").value));
     ultimo = ahora;
-    if (t >= T1) { play = false; document.getElementById("play").textContent = "▶ Reproducir"; }
+    if (t >= T1) { play = false; document.getElementById("play").innerHTML = ICO_PLAY; }
     pintar();
   }
   requestAnimationFrame(bucle);
@@ -209,13 +246,14 @@ function bucle(ahora) {
 document.getElementById("play").onclick = () => {
   if (t >= T1) t = T0;
   play = !play; ultimo = null;
-  document.getElementById("play").textContent = play ? "⏸ Pausa" : "▶ Reproducir";
+  document.getElementById("play").innerHTML = play ? ICO_PAUSA : ICO_PLAY;
 };
 document.getElementById("reinicio").onclick = () => { t = T0; play = false; ultimo = null;
-  document.getElementById("play").textContent = "▶ Reproducir"; mapa.fitBounds(L.latLngBounds(rutaCompleta).pad(0.1)); pintar(); };
+  document.getElementById("play").innerHTML = ICO_PLAY; mapa.fitBounds(L.latLngBounds(rutaCompleta).pad(0.1)); pintar(); };
 
 document.getElementById("tit").textContent = `Camión ${D.camion} · viaje ${D.viaje} · ${D.matricula}`;
-document.getElementById("sub").textContent = `👤 ${D.conductor} · ${D.tipo} · ${num(D.unidades)} uds (${num(100 * D.unidades / D.capacidad)} % de carga) · ${num(D.km_total)} km · ${num(D.coste)} €`;
+document.getElementById("sub").textContent = `${D.conductor} · ${D.tipo.replace("frigorífico bitemperatura ", "")} · ${num(D.unidades)} uds (${num(100 * D.unidades / D.capacidad)} % de la caja) · ${num(D.km_total)} km · ${num(D.coste)} €`;
+document.getElementById("play").innerHTML = ICO_PLAY;
 pintar();
 requestAnimationFrame(bucle);
 </script>

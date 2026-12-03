@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  :root { --tinta:#1C2321; --tenue:#6B7570; --linea:#D6D8D1; --fondo:#F5F5F2; --principal:#1F4E79; --sup:#fff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"IBM Plex Sans", system-ui, sans-serif; color:var(--tinta); background:var(--fondo); font-size:13px; }
+  .mono { font-family:"IBM Plex Mono", ui-monospace, monospace; font-variant-numeric:tabular-nums; }
+  .wrap { display:grid; grid-template-columns: 1fr var(--panel, 300px); height:100vh; gap:0;
+          border:1px solid var(--linea); border-radius:4px; overflow:hidden; background:var(--sup); }
+  .wrap.sin-panel { grid-template-columns: 1fr; }
+  #mapa { position:absolute; inset:0; background:#E8EAE5; }
+  aside { border-left:1px solid var(--linea); display:flex; flex-direction:column; min-height:0; }
+  aside header { padding:12px 14px 10px; border-bottom:1px solid var(--linea); }
+  aside header .t { font-weight:600; font-size:13.5px; }
+  aside header .s { color:var(--tenue); font-size:12px; margin-top:2px; }
+  #lista { overflow:auto; flex:1; }
+  .ruta { padding:8px 14px; border-bottom:1px solid #EEEFEA; cursor:pointer; display:grid;
+          grid-template-columns: 50px minmax(0,1fr) auto; gap:2px 8px; font-size:12.5px; align-items:baseline; }
+  .ruta:hover { background:#F4F6F8; }
+  .ruta.activa { background:#EAF1F7; box-shadow: inset 3px 0 0 var(--principal); }
+  .ruta .id { font-weight:600; }
+  .ruta > span:nth-child(2) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .ruta .km { color:var(--tenue); text-align:right; }
+  .ruta .dest { grid-column: 2 / 4; color:var(--tenue); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .leyenda { position:absolute; left:10px; bottom:26px; z-index:5; background:var(--sup); border:1px solid var(--linea);
+             border-radius:4px; padding:7px 10px; font-size:12px; line-height:1.6; }
+  .leyenda i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; vertical-align:-1px; }
+  .maplibregl-popup-content { font-family:"IBM Plex Sans", system-ui, sans-serif; font-size:12px; border-radius:3px;
+                              border:1px solid var(--linea); box-shadow:none; padding:6px 9px; color:var(--tinta); }
+  .maplibregl-popup-tip { display:none; }
+  .maplibregl-ctrl-attrib { font-size:10px; }
+  .vista { position:absolute; right:10px; top:10px; z-index:5; display:flex; border:1px solid var(--linea); border-radius:4px;
+           overflow:hidden; background:var(--sup); }
+  .vista button { font:inherit; font-size:12px; font-weight:500; border:0; background:var(--sup); color:var(--tinta); padding:5px 11px; cursor:pointer; }
+  .vista button + button { border-left:1px solid var(--linea); }
+  .vista button.on { background:var(--principal); color:#fff; }
+  .ayuda { position:absolute; right:10px; top:42px; z-index:5; font-size:11px; color:var(--tenue); background:rgba(255,255,255,.85);
+           padding:2px 6px; border-radius:3px; }
+  .aviso { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--tenue); padding:20px; text-align:center; }
+  /* Tema oscuro (la aplicación añade la clase al cuerpo) */
+  body.oscuro { --tinta:#E6E8E3; --tenue:#9AA39E; --linea:#343B38; --suave:#262C2A; --fondo:#151918; --principal:#4A8CC9; --sup:#1E2321; }
+  body.oscuro .ruta:hover { background:#262C2A; }
+  body.oscuro .ruta.activa { background:#1E3550; }
+  body.oscuro .maplibregl-popup-content { background:#1E2321; }
+  body.oscuro .maplibregl-ctrl-group, body.oscuro .maplibregl-ctrl-attrib { background:#1E2321; }
+  body.oscuro .maplibregl-ctrl-group button span { filter: invert(1); }
+  body.oscuro .ayuda { background:rgba(30,35,33,.85); }
+  body.oscuro .maplibregl-ctrl-attrib, body.oscuro .maplibregl-ctrl-attrib a { color:#B5BDB8; }
+  body.oscuro .maplibregl-ctrl-attrib-button { filter: invert(1); }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <div style="position:relative">
+    <div id="mapa"></div>
+    <div class="leyenda" id="leyenda"></div>
+    <div class="vista" id="vistas"><button data-v="mapa" class="on">Mapa</button><button data-v="arriba">Desde arriba</button><button data-v="relieve">Relieve</button></div>
+    <div class="ayuda">Clic derecho y arrastrar para girar e inclinar</div>
+  </div>
+  <aside id="panel">
+    <header><div class="t" id="pt"></div><div class="s" id="ps"></div></header>
+    <div id="lista"></div>
+  </aside>
+</div>
+<script>
+const D = /*__DATOS__*/null;
+const PAIS = { ES:"#2B6CB0", PT:"#C05621", AD:"#2F855A" };
+const NPAIS = { ES:"España", PT:"Portugal", AD:"Andorra" };
+const num = (x, d=0) => Number(x).toLocaleString("es-ES", { useGrouping:"always", minimumFractionDigits:d, maximumFractionDigits:d });
+
+const maxU = Math.max(1, ...D.destinos.map(d => d.unidades));
+const destinos = { type:"FeatureCollection", features: D.destinos.map(d => ({
+  type:"Feature", geometry:{ type:"Point", coordinates:[d.lon, d.lat] },
+  properties:{ ciudad:d.ciudad, pais:d.pais, pedidos:d.pedidos, unidades:d.unidades,
+               color: PAIS[d.pais] || "#6B7570", radio: 3 + 7 * Math.sqrt(d.unidades / maxU) } })) };
+const almacen = { type:"FeatureCollection", features:[{ type:"Feature",
+  geometry:{ type:"Point", coordinates:[D.almacen.lon, D.almacen.lat] }, properties:{} }] };
+const rutas = { type:"FeatureCollection", features: (D.rutas || []).map(r => ({ type:"Feature", id:r.id,
+  geometry:{ type:"LineString", coordinates: r.trazado.map(p => [p[1], p[0]]) },
+  properties:{ id:r.id, camion:r.camion, viaje:r.viaje, km:r.km } })) };
+const resto = { type:"FeatureCollection", features: (D.resto || []).map(p => ({ type:"Feature",
+  geometry:{ type:"Point", coordinates:[p[1], p[0]] }, properties:{} })) };
+
+const limites = new maplibregl.LngLatBounds([D.almacen.lon, D.almacen.lat], [D.almacen.lon, D.almacen.lat]);
+D.destinos.forEach(d => limites.extend([d.lon, d.lat]));
+rutas.features.forEach(f => f.geometry.coordinates.forEach(c => limites.extend(c)));
+
+// MapLibre descarta los mensajes de sus workers cuando la página no tiene origen propio
+// (el iframe de Streamlit es "about:srcdoc", origen "null") y entonces no pinta ni capas ni relieve.
+// Se iguala el origen en los dos sentidos antes de crear el mapa.
+(() => {
+  const propio = location.origin;
+  const codigoWorker = `const o=self.location.origin, a=self.addEventListener.bind(self);
+    self.addEventListener=(t,f,x)=>a(t, t==="message" ? (e=>{ if(e.data&&e.data.origin!==undefined) e.data.origin=o; f(e); }) : f, x);`;
+  const W = window.Worker;
+  window.Worker = function (url, opts) {
+    const envoltorio = URL.createObjectURL(new Blob([codigoWorker + `\nimportScripts(${JSON.stringify(String(url))});`],
+                                                     { type:"text/javascript" }));
+    const w = new W(envoltorio, opts), add = w.addEventListener.bind(w);
+    w.addEventListener = (t, f, x) => add(t, t === "message"
+      ? (e => { if (e.data && e.data.origin !== undefined) e.data.origin = propio; f(e); }) : f, x);
+    return w;
+  };
+  window.Worker.prototype = W.prototype;
+})();
+
+// El modelo de terreno incluye la profundidad del mar; aquí se deja el mar plano a cota 0
+// para que solo se levante la tierra (como en un mapa en relieve de papel).
+maplibregl.addProtocol("tierra", async (params, abort) => {
+  const r = await fetch(params.url.replace("tierra://", "https://"), { signal: abort.signal });
+  if (!r.ok) throw new Error("Relieve " + r.status);
+  const img = await createImageBitmap(await r.blob());
+  const lienzo = new OffscreenCanvas(img.width, img.height), ctx = lienzo.getContext("2d");
+  ctx.drawImage(img, 0, 0);
+  const px = ctx.getImageData(0, 0, img.width, img.height), d = px.data;
+  for (let i = 0; i < d.length; i += 4) if (d[i] < 128) { d[i] = 128; d[i + 1] = 0; d[i + 2] = 0; }   // cota < 0 -> 0
+  ctx.putImageData(px, 0, 0);
+  return { data: await (await lienzo.convertToBlob({ type:"image/png" })).arrayBuffer() };
+});
+
+// Mapa en relieve: el terreno se levanta en 3D, con el norte siempre arriba y una inclinación fija
+const EXAGERACION = 12;   // muy exagerado de lejos para que se note a escala de país
+// Exageración según el zoom: [zoom, exageración]. De cerca baja para que las montañas no parezcan agujas.
+const CURVA_RELIEVE = [[6, 12], [8, 6], [10, 3.6], [13, 2.4]];
+// Vistas: inclinación de la cámara y cuánto se aleja para que quepa la península
+// "mapa": el mapa normal de OpenStreetMap (como en la simulación); "arriba": sombreado del relieve en planta;
+// "relieve": el terreno levantado en 3D.
+const VISTAS = { mapa:{ pitch:0, ajuste:0.15, sur:0 }, arriba:{ pitch:0, ajuste:0.15, sur:0 }, relieve:{ pitch:50, ajuste:-0.1, sur:0.06 } };
+let vistaActual = "mapa";
+const OSCURO = document.body.classList.contains("oscuro");
+// Mapa base en tonos tierra para las vistas con relieve; en la vista "mapa" se usa con sus colores originales
+const BASE_RELIEVE = {
+  "raster-saturation":["interpolate", ["linear"], ["zoom"], 6, -0.55, 11, -0.15],
+  "raster-contrast":0.05, "raster-brightness-min":0.08,
+  "raster-opacity":["interpolate", ["linear"], ["zoom"], 6, 0.62, 9, 0.75, 12, 0.85] };
+const BASE_NORMAL = { "raster-saturation":0, "raster-contrast":0, "raster-brightness-min":0, "raster-opacity":1 };
+const INCLINACION = VISTAS.relieve.pitch;
+let mapa;
+try {
+  mapa = new maplibregl.Map({
+    container:"mapa", center:[-3.7, 40.2], zoom:5, pitch:0, bearing:0,
+    maxPitch:80, attributionControl:{ compact:true },
+    style:{
+      version:8,
+      sources:{
+        base:{ type:"raster", tiles:["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize:256, maxzoom:18,
+               attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' },
+        // Relieve: modelo digital del terreno abierto (Terrarium, AWS Open Data): uno levanta el terreno y otro lo sombrea
+        relieve:{ type:"raster-dem", tiles:["tierra://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+                  encoding:"terrarium", tileSize:256, maxzoom:13 },
+        sombras:{ type:"raster-dem", tiles:["tierra://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+                  encoding:"terrarium", tileSize:256, maxzoom:13,
+                  attribution:'Relieve: <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a>' },
+      },
+      layers:[
+        { id:"fondo", type:"background", paint:{ "background-color":"#F2EFE9" } },
+        { id:"base", type:"raster", source:"base",
+          // Al acercarse el mapa base gana opacidad y color para que se lean las calles encima del relieve
+          paint:BASE_NORMAL },
+        { id:"sombras", type:"hillshade", source:"sombras", layout:{ visibility:"none" },
+          paint:{ "hillshade-exaggeration":["interpolate", ["linear"], ["zoom"], 6, 0.9, 9, 1, 14, 0.85], "hillshade-illumination-direction":315, "hillshade-shadow-color":"#6B4423",
+                  "hillshade-highlight-color":"#FFF4DC", "hillshade-accent-color":"#A8743F" } },
+      ],
+    },
+  });
+} catch (e) {
+  document.getElementById("mapa").innerHTML = '<div class="aviso">Tu navegador no puede mostrar el mapa 3D (WebGL desactivado).</div>';
+  throw e;
+}
+mapa.addControl(new maplibregl.NavigationControl({ visualizePitch:true }), "top-left");
+
+mapa.once("style.load", () => {
+  mapa.addSource("rutas", { type:"geojson", data:rutas });
+  mapa.addSource("destinos", { type:"geojson", data:destinos });
+  mapa.addSource("almacen", { type:"geojson", data:almacen });
+  if (D.resto) {
+    mapa.addSource("resto", { type:"geojson", data:resto });
+    mapa.addLayer({ id:"resto", type:"circle", source:"resto",
+      paint:{ "circle-radius":2, "circle-color":"#8A938E", "circle-opacity":0.6, "circle-pitch-alignment":"map" } });
+  }
+  // Edificios en 3D (OpenStreetMap vía OpenFreeMap, sin clave): aparecen al acercarse a una ciudad
+  mapa.addSource("calles", { type:"vector", url:"https://tiles.openfreemap.org/planet",
+                             attribution:'<a href="https://openfreemap.org">OpenFreeMap</a>' });
+  mapa.addLayer({ id:"edificios", type:"fill-extrusion", source:"calles", "source-layer":"building", minzoom:13,
+    paint:{ "fill-extrusion-color":["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 8], 0, "#E9DCC2", 25, "#D2BC95", 80, "#B0946A"],
+            "fill-extrusion-height":["interpolate", ["linear"], ["zoom"], 13, 0, 13.6, ["coalesce", ["get", "render_height"], 8]],
+            "fill-extrusion-base":["coalesce", ["get", "render_min_height"], 0],
+            "fill-extrusion-opacity":0.95, "fill-extrusion-vertical-gradient":true } });
+  // Luz lateral marcada para que las fachadas en sombra hagan resaltar los edificios
+  mapa.setLight({ anchor:"map", position:[1.5, 225, 45], intensity:0.55, color:"#FFFFFF" });
+  // De cerca se exagera menos el relieve para que calles y edificios no se deformen
+  ajustarRelieve = () => {
+    if (vistaActual !== "relieve") return;
+    const z = mapa.getZoom(), c = CURVA_RELIEVE, i = c.findIndex(p => z < p[0]),
+          e = i === 0 ? c[0][1] : i === -1 ? c[c.length - 1][1]
+            : c[i - 1][1] + (c[i][1] - c[i - 1][1]) * (z - c[i - 1][0]) / (c[i][0] - c[i - 1][0]);
+    mapa.setTerrain({ source:"relieve", exaggeration:Math.round(e * 10) / 10 });
+  };
+  mapa.on("zoomend", ajustarRelieve);
+  mapa.addLayer({ id:"rutas", type:"line", source:"rutas", layout:{ "line-join":"round", "line-cap":"round" },
+    paint:{ "line-color":"#7A2E1F", "line-width":1.2, "line-opacity":0.4 } });
+  mapa.addLayer({ id:"ruta-activa", type:"line", source:"rutas", filter:["==", ["get", "id"], -1],
+    layout:{ "line-join":"round", "line-cap":"round" }, paint:{ "line-color":"#1F4E79", "line-width":4.5 } });
+  mapa.addLayer({ id:"destinos", type:"circle", source:"destinos",
+    paint:{ "circle-color":["get", "color"], "circle-radius":["get", "radio"], "circle-opacity":0.88,
+            "circle-stroke-color":"#FFFFFF", "circle-stroke-width":1.2, "circle-pitch-alignment":"map" } });
+  mapa.addLayer({ id:"almacen", type:"circle", source:"almacen",
+    paint:{ "circle-color":"#1C2321", "circle-radius":8, "circle-stroke-color":"#FFFFFF", "circle-stroke-width":2.5, "circle-pitch-alignment":"map" } });
+
+  const popup = new maplibregl.Popup({ closeButton:false, closeOnClick:false, offset:8 });
+  const info = (capa, html) => {
+    mapa.on("mousemove", capa, e => { mapa.getCanvas().style.cursor = "pointer";
+      popup.setLngLat(e.lngLat).setHTML(html(e.features[0].properties)).addTo(mapa); });
+    mapa.on("mouseleave", capa, () => { mapa.getCanvas().style.cursor = ""; popup.remove(); });
+  };
+  info("destinos", p => `<b>${p.ciudad}</b> · ${NPAIS[p.pais] || p.pais}<br><span class="mono">${p.pedidos} ped. · ${num(p.unidades)} uds</span>`);
+  info("almacen", () => "<b>Mataró</b> · almacén central");
+  info("rutas", p => `Camión ${p.camion} · viaje ${p.viaje} · <span class="mono">${num(p.km)} km</span>`);
+  mapa.on("click", "rutas", e => elegir(e.features[0].properties.id, false));
+  aplicarVista();
+  mapa.resize(); encuadrar(limites, 7.5, false);
+  setTimeout(() => { mapa.resize(); encuadrar(limites, 7.5, false); }, 300);
+});
+
+const usados = [...new Set(D.destinos.map(d => d.pais))];
+document.getElementById("leyenda").innerHTML =
+  usados.map(p => `<div><i style="background:${PAIS[p]}"></i>${NPAIS[p]} · ${D.destinos.filter(d => d.pais === p).length} destinos</div>`).join("")
+  + '<div><i style="background:#1C2321;box-shadow:0 0 0 1.5px #fff, 0 0 0 2.5px #1C2321"></i>Almacén de Mataró</div>'
+  + (D.resto ? '<div><i style="background:#8A938E;border-radius:50%;width:6px;height:6px;margin:0 8px 0 2px"></i>Destinos sin pedidos</div>' : "")
+  + '<div style="color:#6B7570">Tamaño del círculo: unidades pedidas</div>';
+
+function encuadrar(caja = limites, maxZoom = 7.5, animar = true) {
+  // Se calcula en planta y se ajusta para la inclinación (el sur queda más cerca y se ve más grande)
+  const c = mapa.cameraForBounds(caja, { padding:40, pitch:0 });
+  if (!c) return;
+  const v = VISTAS[vistaActual];
+  const cam = { center:[c.center.lng, c.center.lat - v.sur * (caja.getNorth() - caja.getSouth())],
+                zoom:Math.min(maxZoom, c.zoom + v.ajuste), pitch:v.pitch, bearing:0 };
+  animar ? mapa.easeTo({ ...cam, duration:600 }) : mapa.jumpTo(cam);
+}
+
+document.querySelectorAll("#vistas button").forEach(b => b.onclick = () => {
+  vistaActual = b.dataset.v;
+  document.querySelectorAll("#vistas button").forEach(x => x.classList.toggle("on", x === b));
+  aplicarVista();
+  const f = activa !== null && rutas.features.find(x => x.id === activa);
+  if (f) { const c = new maplibregl.LngLatBounds(); f.geometry.coordinates.forEach(p => c.extend(p)); encuadrar(c, 8); }
+  else encuadrar();
+});
+
+// Cambia el aspecto del mapa según la vista elegida
+let ajustarRelieve = () => {};
+function aplicarVista() {
+  const conRelieve = vistaActual !== "mapa";
+  const base = conRelieve ? BASE_RELIEVE : BASE_NORMAL;
+  Object.entries(base).forEach(([k, v]) => mapa.setPaintProperty("base", k, v));
+  mapa.setLayoutProperty("sombras", "visibility", conRelieve ? "visible" : "none");
+  mapa.setPaintProperty("fondo", "background-color", conRelieve ? "#EADFC4" : (OSCURO ? "#1B201E" : "#F2EFE9"));
+  if (vistaActual === "relieve") ajustarRelieve(); else mapa.setTerrain(null);
+}
+
+// Panel de rutas
+let activa = null;
+function elegir(id, desdeLista) {
+  activa = id;
+  if (mapa.getLayer("ruta-activa")) {
+    mapa.setFilter("ruta-activa", ["==", ["get", "id"], id === null ? -1 : id]);
+    mapa.setPaintProperty("rutas", "line-opacity", id === null ? 0.5 : 0.2);
+  }
+  if (id !== null && desdeLista) {
+    const f = rutas.features.find(x => x.id === id), b = new maplibregl.LngLatBounds();
+    f.geometry.coordinates.forEach(c => b.extend(c));
+    encuadrar(b, 8);
+  }
+  document.querySelectorAll(".ruta").forEach(el => el.classList.toggle("activa", Number(el.dataset.id) === id));
+  const el = document.querySelector(`.ruta[data-id="${id}"]`);
+  if (el && !desdeLista) el.scrollIntoView({ block:"nearest" });
+}
+if (D.rutas && D.rutas.length) {
+  document.getElementById("pt").textContent = D.titulo;
+  document.getElementById("ps").textContent = D.subtitulo;
+  document.getElementById("lista").innerHTML = D.rutas.map(r =>
+    `<div class="ruta" data-id="${r.id}"><span class="id mono">C${r.camion}·V${r.viaje}</span>`
+    + `<span>${r.paradas.length} parada${r.paradas.length === 1 ? "" : "s"} · <span class="mono">${num(r.unidades)}</span> uds</span>`
+    + `<span class="km mono">${num(r.km)} km</span><span class="dest">${r.paradas.join(" · ")}</span></div>`).join("");
+  document.querySelectorAll(".ruta").forEach(el => el.onclick = () => {
+    const id = Number(el.dataset.id);
+    if (activa === id) { elegir(null, false); encuadrar(); } else elegir(id, true);
+  });
+} else {
+  document.getElementById("wrap").classList.add("sin-panel");
+  document.getElementById("panel").remove();
+}
+// El iframe puede no tener aún su tamaño final
+// El encuadre inicial se hace al cargar el estilo, cuando el iframe ya tiene su tamaño.
+</script>
+</body>
+</html>
