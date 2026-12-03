@@ -398,6 +398,11 @@ def pagina_planificar() -> None:
         segundos = c4.number_input("Segundos", 5, 300, 60, help="Tiempo máximo de búsqueda (aproximado). "
                                    "Con OR-Tools, por cada grupo de pedidos listos a la vez. "
                                    "Con el tráiler de 40 t, más tiempo puede dar un resultado mejor.")
+        extra = 0
+        if ALGORITMOS[alg_nombre] == "flota":
+            extra = st.number_input("Camiones de más, para entregar antes", 0, 10, 0,
+                                    help="Después de buscar la flota mínima, se añaden estos camiones y se reparten "
+                                         "los mismos viajes para que los pedidos lleguen antes. El coste no cambia.")
         b1, b2 = st.columns([1, 4], vertical_alignment="center")
         calcular = b1.button("Calcular rutas", type="primary", icon=":material/route:", use_container_width=True)
         guardar = b2.checkbox("Guardar la planificación (necesario para verla en el mapa y en la simulación)", value=True)
@@ -407,7 +412,7 @@ def pagina_planificar() -> None:
             conn = conectar()
             try:
                 esc = cargar_escenario(conn, esc_sel["IdEscenario"], tipo_sel["IdTipoVehiculo"])
-                sol = planificar(esc, ALGORITMOS[alg_nombre], segundos=int(segundos))
+                sol = planificar(esc, ALGORITMOS[alg_nombre], segundos=int(segundos), camiones_extra=int(extra))
                 id_plan = guardar_solucion(conn, esc, sol) if guardar else None
             finally:
                 conn.close()
@@ -431,6 +436,12 @@ def pagina_planificar() -> None:
          "ok" if ahorro > 0 else "critico"),
         ("Fuera de plazo", str(sol.pedidos_fuera_plazo), "pedidos", "critico" if sol.pedidos_fuera_plazo else "ok"),
         ("CO2", f"{miles(sol.kg_co2 / 1000, 1)}|t"),
+    ])
+    entrega = [(p.llegada - p.pedido.listo).total_seconds() / 3600 for v in sol.viajes for p in v.paradas]
+    indicadores([
+        ("Entrega media", f"{miles(sol.entrega_media_h, 1)}|h", "desde que el pedido está listo"),
+        ("Entrega más tardía", f"{miles(max(entrega, default=0), 1)}|h"),
+        ("Vida útil mínima al llegar", f"{miles(sol.vida_util_minima_h, 1)}|h", "el pedido que llega más justo"),
     ])
     if sol.garantia:
         if sol.demostrado:
