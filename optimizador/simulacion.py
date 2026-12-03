@@ -42,7 +42,9 @@ def cargar_rutas(conn, id_plan: int) -> tuple[Escenario, list[list[float]], list
         paradas = cur.fetchall()
     for r in rutas:
         r["Paradas"] = [p for p in paradas if p["IdRuta"] == r["IdRuta"]]
-    esc = cargar_escenario(conn, plan["IdEscenario"], plan["IdTipoVehiculo"])
+    ids = tuple(sorted({p["IdPedido"] for p in paradas}))
+    esc = cargar_escenario(conn, plan["IdEscenario"], plan["IdTipoVehiculo"],
+                           ids_pedidos=ids or None, solo_pendientes=False)
     return esc, matriz_escenario(esc), rutas
 
 

@@ -66,7 +66,8 @@ def listar_escenarios(cur) -> list[dict]:
     return cur.fetchall()
 
 
-def cargar_escenario(conn, id_escenario: int = 1, id_tipo_vehiculo: int = 1) -> Escenario:
+def cargar_escenario(conn, id_escenario: int = 1, id_tipo_vehiculo: int = 1, *,
+                     ids_pedidos: tuple[int, ...] | None = None, solo_pendientes: bool = True) -> Escenario:
     """Lee pedidos pendientes, almacén principal, tipo de camión, parámetros y tarifa externa."""
     with conn.cursor() as cur:
         params = cargar_parametros(cur)
@@ -91,12 +92,23 @@ def cargar_escenario(conn, id_escenario: int = 1, id_tipo_vehiculo: int = 1) -> 
             coste_fijo_km=float(t["CosteFijoKm"]), precio_adquisicion=float(t["PrecioAdquisicion"]),
         )
 
+        alcance = " AND p.Estado = 'Pendiente'" if solo_pendientes else ""
+        argumentos = (id_escenario,)
+        if ids_pedidos is not None:
+            if not ids_pedidos:
+                raise ValueError("Selecciona al menos un pedido.")
+            marcas = ", ".join(["%s"] * len(ids_pedidos))
+            alcance += f" AND p.IdPedido IN ({marcas})"
+            argumentos += ids_pedidos
         cur.execute(
             "SELECT p.IdPedido, p.IdDestino, p.UnidadesTotales, p.FechaListoEnvio, p.FechaCaducidad, "
             "       p.FechaLimiteEntrega, d.Latitud, d.Longitud, d.TiempoDescargaMin, d.IdPais "
             "FROM Pedidos p JOIN Destinos d ON d.IdDestino = p.IdDestino "
-            "WHERE p.IdEscenario = %s AND p.Estado = 'Pendiente' ORDER BY p.IdPedido", (id_escenario,))
+            f"WHERE p.IdEscenario = %s{alcance} ORDER BY p.IdPedido", argumentos)
         filas = cur.fetchall()
+        if ids_pedidos is not None and {f["IdPedido"] for f in filas} != set(ids_pedidos):
+            raise ValueError("Algún pedido seleccionado ya no está pendiente. Revisa la selección y vuelve a calcular."
+                             if solo_pendientes else "La planificación incluye pedidos que ya no están en su escenario.")
         if any(f["FechaLimiteEntrega"] is None for f in filas):
             raise RuntimeError("Faltan las fechas de caducidad: ejecuta database/04_fechas_caducidad.sql")
         pedidos = [

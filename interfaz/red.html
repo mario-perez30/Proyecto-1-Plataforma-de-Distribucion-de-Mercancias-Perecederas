@@ -3,91 +3,158 @@
 <head>
 <meta charset="utf-8">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
-  :root { --tinta:#1C2321; --tenue:#6B7570; --linea:#D6D8D1; --fondo:#F5F5F2; --principal:#1F4E79; --sup:#fff; }
+  :root { --tinta:#0f172a; --tenue:#64748b; --linea:#e2e8f0; --fondo:#f4f6f9; --principal:#2563eb; --sup:#fff;
+          --suave:#f8fafc; --seleccion:#eff6ff; --alerta:#9a3412; --alerta-fondo:#fff7ed; --vencido:#b91c1c; --vencido-fondo:#fef2f2; }
   * { box-sizing:border-box; }
-  body { margin:0; font-family:"IBM Plex Sans", system-ui, sans-serif; color:var(--tinta); background:var(--fondo); font-size:13px; }
-  .mono { font-family:"IBM Plex Mono", ui-monospace, monospace; font-variant-numeric:tabular-nums; }
-  .wrap { display:grid; grid-template-columns: 1fr var(--panel, 300px); height:100vh; gap:0;
-          border:1px solid var(--linea); border-radius:4px; overflow:hidden; background:var(--sup); }
-  .wrap.sin-panel { grid-template-columns: 1fr; }
-  #mapa { position:absolute; inset:0; background:#E8EAE5; }
-  aside { border-left:1px solid var(--linea); display:flex; flex-direction:column; min-height:0; }
-  aside header { padding:12px 14px 10px; border-bottom:1px solid var(--linea); }
-  aside header .t { font-weight:600; font-size:13.5px; }
-  aside header .s { color:var(--tenue); font-size:12px; margin-top:2px; }
-  #lista { overflow:auto; flex:1; }
-  .ruta { padding:8px 14px; border-bottom:1px solid #EEEFEA; cursor:pointer; display:grid;
-          grid-template-columns: 50px minmax(0,1fr) auto; gap:2px 8px; font-size:12.5px; align-items:baseline; }
-  .ruta:hover { background:#F4F6F8; }
-  .ruta.activa { background:#EAF1F7; box-shadow: inset 3px 0 0 var(--principal); }
-  .ruta .id { font-weight:600; }
+  body { margin:0; font:13px Inter,system-ui,sans-serif; color:var(--tinta); background:var(--fondo); }
+  [hidden] { display:none !important; }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--principal); outline-offset:-2px; }
+  .mono { font-variant-numeric:tabular-nums; }
+  .wrap { display:grid; grid-template-columns:minmax(0,1fr) clamp(285px,29vw,365px); height:100vh; gap:9px;
+          border:1px solid var(--linea); border-radius:12px; padding:8px; overflow:hidden; background:var(--fondo); }
+  .wrap.sin-panel { grid-template-columns:1fr; }
+  .mapa-panel { position:relative; min-width:0; min-height:0; overflow:hidden; border-radius:9px; }
+  #mapa { position:absolute; inset:0; background:#edf2f7; }
+  aside { border:1px solid var(--linea); border-radius:9px; background:var(--sup); display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+  aside header { padding:14px 15px 11px; border-bottom:1px solid var(--linea); }
+  aside header .t { font-weight:700; font-size:15px; letter-spacing:-.025em; }
+  aside header .s { color:var(--tenue); font-size:11.5px; margin-top:4px; }
+  #lista { overflow:auto; flex:1; position:relative; }
+  .ruta { width:100%; padding:8px 14px; border:0; border-bottom:1px solid var(--linea); cursor:pointer; display:grid;
+          grid-template-columns:54px minmax(0,1fr) auto; gap:3px 7px; align-items:baseline;
+          font:inherit; font-size:12px; text-align:left; color:inherit; background:var(--sup); }
+  .ruta:hover { background:var(--suave); }
+  .ruta.activa { background:var(--seleccion); box-shadow:inset 3px 0 0 var(--ruta-color,var(--principal)); }
+  .ruta .id { font-weight:670; color:var(--ruta-color,var(--principal)); }
   .ruta > span:nth-child(2) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
   .ruta .km { color:var(--tenue); text-align:right; }
-  .ruta .dest { grid-column: 2 / 4; color:var(--tenue); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .leyenda { position:absolute; left:10px; bottom:26px; z-index:5; background:var(--sup); border:1px solid var(--linea);
-             border-radius:4px; padding:7px 10px; font-size:12px; line-height:1.6; }
-  .leyenda i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; vertical-align:-1px; }
-  .maplibregl-popup-content { font-family:"IBM Plex Sans", system-ui, sans-serif; font-size:12px; border-radius:3px;
-                              border:1px solid var(--linea); box-shadow:none; padding:6px 9px; color:var(--tinta); }
+  .ruta .dest { grid-column:2/4; color:var(--tenue); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #detalle { max-height:52%; overflow:auto; border-bottom:1px solid var(--linea); padding:12px 14px; background:var(--suave); }
+  #detalle h2 { font-size:14px; margin:0 0 3px; }
+  #detalle p { color:var(--tenue); font-size:11px; margin:0; }
+  #detalle ol { padding-left:19px; margin:8px 0 0; }
+  #detalle li { padding:4px 0; }
+  #detalle li + li { border-top:1px solid var(--linea); }
+  .leyenda { position:absolute; left:13px; bottom:27px; z-index:5; background:var(--sup); border:1px solid var(--linea);
+             border-radius:9px; padding:7px 10px; font-size:11px; line-height:1.55; box-shadow:0 2px 6px #0f172a18; }
+  .leyenda i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:middle; }
+  .maplibregl-popup-content { font:12px Inter,system-ui,sans-serif; border-radius:7px; background:var(--sup);
+                              border:1px solid var(--linea); box-shadow:0 2px 6px #0f172a16; padding:7px 10px; color:var(--tinta); }
   .maplibregl-popup-tip { display:none; }
   .maplibregl-ctrl-attrib { font-size:10px; }
-  .vista { position:absolute; right:10px; top:10px; z-index:5; display:flex; border:1px solid var(--linea); border-radius:4px;
-           overflow:hidden; background:var(--sup); }
-  .vista button { font:inherit; font-size:12px; font-weight:500; border:0; background:var(--sup); color:var(--tinta); padding:5px 11px; cursor:pointer; }
+  .vista { position:absolute; right:10px; top:10px; z-index:5; display:flex; border:1px solid var(--linea);
+           border-radius:8px; overflow:hidden; background:var(--sup); }
+  .vista button { font:inherit; font-size:11px; font-weight:550; border:0; background:var(--sup); color:var(--tinta); padding:5px 9px; cursor:pointer; }
   .vista button + button { border-left:1px solid var(--linea); }
-  .vista button.on { background:var(--principal); color:#fff; }
-  .ayuda { position:absolute; right:10px; top:42px; z-index:5; font-size:11px; color:var(--tenue); background:rgba(255,255,255,.85);
-           padding:2px 6px; border-radius:3px; }
+  .vista button.on { background:#2563eb; color:#fff; }
+  .ayuda { display:none; }
   .aviso { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--tenue); padding:20px; text-align:center; }
-  /* Tema oscuro (la aplicación añade la clase al cuerpo) */
-  body.oscuro { --tinta:#E6E8E3; --tenue:#9AA39E; --linea:#343B38; --suave:#262C2A; --fondo:#151918; --principal:#4A8CC9; --sup:#1E2321; }
-  body.oscuro .ruta:hover { background:#262C2A; }
-  body.oscuro .ruta.activa { background:#1E3550; }
-  body.oscuro .maplibregl-popup-content { background:#1E2321; }
-  body.oscuro .maplibregl-ctrl-group, body.oscuro .maplibregl-ctrl-attrib { background:#1E2321; }
-  body.oscuro .maplibregl-ctrl-group button span { filter: invert(1); }
-  body.oscuro .ayuda { background:rgba(30,35,33,.85); }
-  body.oscuro .maplibregl-ctrl-attrib, body.oscuro .maplibregl-ctrl-attrib a { color:#B5BDB8; }
-  body.oscuro .maplibregl-ctrl-attrib-button { filter: invert(1); }
+  .entrada { position:absolute; z-index:6; left:13px; top:13px; width:min(275px, calc(100% - 26px));
+             padding:14px; border:1px solid var(--linea); border-radius:10px; background:var(--sup); box-shadow:0 3px 11px #0f172a22; }
+  .entrada strong { display:block; font-size:16px; letter-spacing:-.025em; }
+  .entrada p { margin:5px 0 12px; color:var(--tenue); font-size:11.5px; }
+  .entrada button { font:inherit; font-size:11.5px; font-weight:650; padding:7px 9px; border-radius:6px; cursor:pointer; }
+  .entrada button:disabled { opacity:.65; cursor:wait; }
+  .entrada:not([hidden]) ~ .vista { visibility:hidden; }
+  #expandir { color:white; background:#2563eb; border:1px solid #2563eb; }
+  #saltar { color:var(--principal); background:transparent; border:1px solid var(--linea); margin-left:3px; }
+  #busqueda { padding:10px 12px; border-bottom:1px solid var(--linea); background:var(--sup); }
+  #buscar-pedido { width:100%; min-height:34px; padding:7px 8px; font:inherit; font-size:11.5px;
+                   border:1px solid var(--linea); border-radius:7px; color:var(--tinta); background:var(--suave); }
+  #buscar-pedido::placeholder { color:var(--tenue); }
+  #limpiar-destino { display:block; margin-top:6px; padding:0; border:0; font:inherit; font-size:11px;
+                     color:var(--principal); background:none; cursor:pointer; }
+  .pedido { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 9px; width:100%; text-align:left;
+            border:0; border-bottom:1px solid var(--linea); background:var(--sup); color:var(--tinta);
+            cursor:pointer; padding:10px 14px; font:inherit; }
+  .pedido:hover, .pedido:focus-visible { background:var(--suave); }
+  .pedido.activo { background:var(--seleccion); box-shadow:inset 3px 0 0 var(--principal); }
+  .pedido strong, .pedido span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pedido strong { font-size:12px; font-weight:650; }
+  .pedido .cliente, .pedido .plazo { font-size:11px; color:var(--tenue); }
+  .pedido .plazo { grid-column:2; justify-self:end; }
+  .pedido .codigo { font-size:10px; color:var(--principal); background:var(--seleccion); font-weight:650;
+                    padding:2px 6px; border-radius:999px; justify-self:end; }
+  .pedido .codigo.aviso { color:var(--alerta); background:var(--alerta-fondo); }
+  .pedido .codigo.vencido { color:var(--vencido); background:var(--vencido-fondo); }
+  body:not(.oscuro) .pedido .codigo[data-pais="PT"] { color:#047857; background:#ecfdf5; }
+  body:not(.oscuro) .pedido .codigo[data-pais="AD"] { color:#6d28d9; background:#f5f3ff; }
+  .sin-pedidos { color:var(--tenue); margin:14px; }
+  .hub { display:flex; align-items:center; gap:5px; border-radius:7px; color:var(--tinta); background:var(--sup);
+         padding:4px 7px; border:1px solid var(--linea); box-shadow:0 2px 6px #0f172a22; font-size:11px; font-weight:650; }
+  .hub::before { content:""; border-radius:50%; width:6px; height:6px; background:var(--principal); }
+  body.oscuro { --tinta:#f1f5f9; --tenue:#a0afc4; --linea:#263449; --suave:#172439; --fondo:#0b1120;
+                --principal:#8db4ff; --sup:#111c2e; --seleccion:#1a2f52; --alerta:#fdba74; --alerta-fondo:#431407;
+                --vencido:#fda4af; --vencido-fondo:#4c1723; }
+  body.oscuro .maplibregl-ctrl-group, body.oscuro .maplibregl-ctrl-attrib { background:var(--sup); }
+  body.oscuro .maplibregl-ctrl-group button span, body.oscuro .maplibregl-ctrl-attrib-button { filter:invert(1); }
+  body.oscuro .maplibregl-ctrl-attrib a { color:#b5c2d7; }
+  @media (max-width:720px) {
+    .wrap:not(.sin-panel) { grid-template-columns:1fr; grid-template-rows:minmax(0,55%) minmax(0,1fr); gap:5px; padding:5px; }
+    .entrada { top:9px; left:9px; }
+    .leyenda { left:8px; bottom:23px; padding:4px 6px; font-size:10px; }
+    aside header { padding:8px 10px; }
+    #busqueda { padding:6px 9px; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap" id="wrap">
-  <div style="position:relative">
+  <div class="mapa-panel">
     <div id="mapa"></div>
+    <div class="entrada" id="entrada" hidden>
+      <strong>Red de distribución</strong>
+      <p>España · Portugal · Andorra</p>
+      <button id="expandir" disabled>Ver red de distribución</button>
+      <button id="saltar" disabled>Ir al mapa</button>
+    </div>
     <div class="leyenda" id="leyenda"></div>
     <div class="vista" id="vistas"><button data-v="mapa" class="on">Mapa</button><button data-v="arriba">Desde arriba</button><button data-v="relieve">Relieve</button></div>
     <div class="ayuda">Clic derecho y arrastrar para girar e inclinar</div>
   </div>
   <aside id="panel">
     <header><div class="t" id="pt"></div><div class="s" id="ps"></div></header>
+    <div id="busqueda" hidden>
+      <input id="buscar-pedido" type="search" aria-label="Buscar pedido, cliente o destino" placeholder="Buscar pedido, cliente o destino">
+      <button id="limpiar-destino" type="button" hidden>Ver todos los destinos</button>
+    </div>
+    <section id="detalle" aria-label="Itinerario del viaje" aria-live="polite" hidden></section>
     <div id="lista"></div>
   </aside>
 </div>
 <script>
 const D = /*__DATOS__*/null;
-const PAIS = { ES:"#2B6CB0", PT:"#C05621", AD:"#2F855A" };
+if (typeof maplibregl === "undefined") {
+  document.getElementById("wrap").classList.add("sin-panel");
+  document.getElementById("panel").hidden = true;
+  document.getElementById("mapa").innerHTML = '<div class="aviso">El mapa no está disponible. Comprueba tu conexión e inténtalo de nuevo.</div>';
+} else {
+const PAIS = { ES:"#2563EB", PT:"#059669", AD:"#7C3AED" };
+const COLORES_RUTA = ["#2563EB", "#059669", "#D97706", "#7C3AED", "#E11D48"];
+const destinosPorId = new Map(D.destinos.map(d => [d.id, d]));
 const NPAIS = { ES:"España", PT:"Portugal", AD:"Andorra" };
 const num = (x, d=0) => Number(x).toLocaleString("es-ES", { useGrouping:"always", minimumFractionDigits:d, maximumFractionDigits:d });
 
 const maxU = Math.max(1, ...D.destinos.map(d => d.unidades));
 const destinos = { type:"FeatureCollection", features: D.destinos.map(d => ({
   type:"Feature", geometry:{ type:"Point", coordinates:[d.lon, d.lat] },
-  properties:{ ciudad:d.ciudad, pais:d.pais, pedidos:d.pedidos, unidades:d.unidades,
-               color: PAIS[d.pais] || "#6B7570", radio: 3 + 7 * Math.sqrt(d.unidades / maxU) } })) };
+  properties:{ id:d.id, ciudad:d.ciudad, pais:d.pais, pedidos:d.pedidos, unidades:d.unidades,
+               color: PAIS[d.pais] || "#6B7570", radio: 3 + 4.5 * Math.sqrt(d.unidades / maxU) } })) };
 const almacen = { type:"FeatureCollection", features:[{ type:"Feature",
   geometry:{ type:"Point", coordinates:[D.almacen.lon, D.almacen.lat] }, properties:{} }] };
-const rutas = { type:"FeatureCollection", features: (D.rutas || []).map(r => ({ type:"Feature", id:r.id,
+const rutas = { type:"FeatureCollection", features: (D.rutas || []).map((r, i) => ({ type:"Feature", id:r.id,
   geometry:{ type:"LineString", coordinates: r.trazado.map(p => [p[1], p[0]]) },
-  properties:{ id:r.id, camion:r.camion, viaje:r.viaje, km:r.km } })) };
+  properties:{ id:r.id, camion:r.camion, viaje:r.viaje, km:r.km, color:COLORES_RUTA[i % COLORES_RUTA.length] } })) };
 const resto = { type:"FeatureCollection", features: (D.resto || []).map(p => ({ type:"Feature",
   geometry:{ type:"Point", coordinates:[p[1], p[0]] }, properties:{} })) };
 
 const limites = new maplibregl.LngLatBounds([D.almacen.lon, D.almacen.lat], [D.almacen.lon, D.almacen.lat]);
+const cobertura = new maplibregl.LngLatBounds([-10, 35.8], [4.1, 44.1]);
+const reduceMovimiento = matchMedia("(prefers-reduced-motion: reduce)");
 D.destinos.forEach(d => limites.extend([d.lon, d.lat]));
 rutas.features.forEach(f => f.geometry.coordinates.forEach(c => limites.extend(c)));
 
@@ -139,12 +206,13 @@ const BASE_RELIEVE = {
   "raster-saturation":["interpolate", ["linear"], ["zoom"], 6, -0.55, 11, -0.15],
   "raster-contrast":0.05, "raster-brightness-min":0.08,
   "raster-opacity":["interpolate", ["linear"], ["zoom"], 6, 0.62, 9, 0.75, 12, 0.85] };
-const BASE_NORMAL = { "raster-saturation":0, "raster-contrast":0, "raster-brightness-min":0, "raster-opacity":1 };
+const BASE_NORMAL = { "raster-saturation":-0.52, "raster-contrast":-0.12, "raster-brightness-min":0.16,
+                      "raster-brightness-max":OSCURO ? 0.48 : 1, "raster-opacity":0.84 };
 const INCLINACION = VISTAS.relieve.pitch;
 let mapa;
 try {
   mapa = new maplibregl.Map({
-    container:"mapa", center:[-3.7, 40.2], zoom:5, pitch:0, bearing:0,
+    container:"mapa", center:D.inicio ? [-2, 45] : [-3.7, 40.2], zoom:D.inicio ? 4.05 : 5, pitch:0, bearing:0,
     maxPitch:80, attributionControl:{ compact:true },
     style:{
       version:8,
@@ -173,7 +241,8 @@ try {
   document.getElementById("mapa").innerHTML = '<div class="aviso">Tu navegador no puede mostrar el mapa 3D (WebGL desactivado).</div>';
   throw e;
 }
-mapa.addControl(new maplibregl.NavigationControl({ visualizePitch:true }), "top-left");
+mapa.addControl(new maplibregl.NavigationControl({ visualizePitch:true }), "bottom-right");
+const ficha = new maplibregl.Popup({ closeButton:false, closeOnClick:false, offset:10 });
 
 mapa.once("style.load", () => {
   mapa.addSource("rutas", { type:"geojson", data:rutas });
@@ -204,36 +273,65 @@ mapa.once("style.load", () => {
   };
   mapa.on("zoomend", ajustarRelieve);
   mapa.addLayer({ id:"rutas", type:"line", source:"rutas", layout:{ "line-join":"round", "line-cap":"round" },
-    paint:{ "line-color":"#7A2E1F", "line-width":1.2, "line-opacity":0.4 } });
+    paint:{ "line-color":["get", "color"], "line-width":1.8, "line-opacity":0.5 } });
   mapa.addLayer({ id:"ruta-activa", type:"line", source:"rutas", filter:["==", ["get", "id"], -1],
-    layout:{ "line-join":"round", "line-cap":"round" }, paint:{ "line-color":"#1F4E79", "line-width":4.5 } });
+    layout:{ "line-join":"round", "line-cap":"round" }, paint:{ "line-color":["get", "color"], "line-width":4.5 } });
   mapa.addLayer({ id:"destinos", type:"circle", source:"destinos",
     paint:{ "circle-color":["get", "color"], "circle-radius":["get", "radio"], "circle-opacity":0.88,
             "circle-stroke-color":"#FFFFFF", "circle-stroke-width":1.2, "circle-pitch-alignment":"map" } });
+  mapa.addLayer({ id:"destino-activo", type:"circle", source:"destinos", filter:["==", ["get", "id"], -1],
+    paint:{ "circle-color":["get","color"], "circle-radius":10, "circle-stroke-color":"#fff", "circle-stroke-width":3 } });
   mapa.addLayer({ id:"almacen", type:"circle", source:"almacen",
-    paint:{ "circle-color":"#1C2321", "circle-radius":8, "circle-stroke-color":"#FFFFFF", "circle-stroke-width":2.5, "circle-pitch-alignment":"map" } });
+    paint:{ "circle-color":"#1D4ED8", "circle-radius":7, "circle-stroke-color":"#FFFFFF", "circle-stroke-width":2.5 } });
+  const hub = document.createElement("span");
+  hub.className = "hub";
+  hub.textContent = "Mataró";
+  hub.title = "Almacén central";
+  new maplibregl.Marker({element:hub, anchor:"left", offset:[7, 0]}).setLngLat([D.almacen.lon,D.almacen.lat]).addTo(mapa);
 
-  const popup = new maplibregl.Popup({ closeButton:false, closeOnClick:false, offset:8 });
-  const info = (capa, html) => {
-    mapa.on("mousemove", capa, e => { mapa.getCanvas().style.cursor = "pointer";
-      popup.setLngLat(e.lngLat).setHTML(html(e.features[0].properties)).addTo(mapa); });
-    mapa.on("mouseleave", capa, () => { mapa.getCanvas().style.cursor = ""; popup.remove(); });
-  };
-  info("destinos", p => `<b>${p.ciudad}</b> · ${NPAIS[p.pais] || p.pais}<br><span class="mono">${p.pedidos} ped. · ${num(p.unidades)} uds</span>`);
-  info("almacen", () => "<b>Mataró</b> · almacén central");
-  info("rutas", p => `Camión ${p.camion} · viaje ${p.viaje} · <span class="mono">${num(p.km)} km</span>`);
-  mapa.on("click", "rutas", e => elegir(e.features[0].properties.id, false));
+  mapa.on("mousemove", "destinos", e => {
+    mapa.getCanvas().style.cursor = "pointer";
+    mostrarDestino(e.features[0].properties.id);
+  });
+  mapa.on("mouseleave", "destinos", () => {
+    mapa.getCanvas().style.cursor = "";
+    mostrarDestino(destinoFijado);
+  });
+  if (D.inicio) mapa.on("click", "destinos", e => {
+    destinoFiltrado = e.features[0].properties.id;
+    destinoFijado = destinoFiltrado;
+    document.getElementById("buscar-pedido").value = "";
+    listarPedidos();
+    mostrarDestino(destinoFijado);
+  });
+  mapa.on("click", "rutas", e => elegir(e.features[0].properties.id));
   aplicarVista();
-  mapa.resize(); encuadrar(limites, 7.5, false);
-  setTimeout(() => { mapa.resize(); encuadrar(limites, 7.5, false); }, 300);
+  mapa.resize();
+  if (D.inicio) {
+    const entrada = document.getElementById("entrada");
+    const abrir = animar => {
+      entrada.hidden = true;
+      mapa.fitBounds(cobertura, { padding:38, maxZoom:7, duration:!reduceMovimiento.matches && animar ? 1100 : 0 });
+      mapa.getCanvas().focus({ preventScroll:true });
+    };
+    document.getElementById("expandir").disabled = false;
+    document.getElementById("saltar").disabled = false;
+    document.getElementById("expandir").onclick = () => abrir(true);
+    document.getElementById("saltar").onclick = () => abrir(false);
+    entrada.hidden = false;
+  } else {
+    if (rutas.features.some(f => f.id === D.ruta_enfocada)) elegir(D.ruta_enfocada, false);
+    else encuadrar(limites, 7.5, false);
+    setTimeout(() => { mapa.resize(); if (activa === null) encuadrar(limites, 7.5, false); }, 300);
+  }
 });
 
 const usados = [...new Set(D.destinos.map(d => d.pais))];
 document.getElementById("leyenda").innerHTML =
   usados.map(p => `<div><i style="background:${PAIS[p]}"></i>${NPAIS[p]} · ${D.destinos.filter(d => d.pais === p).length} destinos</div>`).join("")
-  + '<div><i style="background:#1C2321;box-shadow:0 0 0 1.5px #fff, 0 0 0 2.5px #1C2321"></i>Almacén de Mataró</div>'
+  + '<div><i style="background:#1D4ED8;box-shadow:0 0 0 1px #fff, 0 0 0 2px #1D4ED8"></i>Almacén de Mataró</div>'
   + (D.resto ? '<div><i style="background:#8A938E;border-radius:50%;width:6px;height:6px;margin:0 8px 0 2px"></i>Destinos sin pedidos</div>' : "")
-  + '<div style="color:#6B7570">Tamaño del círculo: unidades pedidas</div>';
+  + '<div style="color:var(--tenue)">Tamaño del punto: unidades</div>';
 
 function encuadrar(caja = limites, maxZoom = 7.5, animar = true) {
   // Se calcula en planta y se ajusta para la inclinación (el sur queda más cerca y se ve más grande)
@@ -242,7 +340,7 @@ function encuadrar(caja = limites, maxZoom = 7.5, animar = true) {
   const v = VISTAS[vistaActual];
   const cam = { center:[c.center.lng, c.center.lat - v.sur * (caja.getNorth() - caja.getSouth())],
                 zoom:Math.min(maxZoom, c.zoom + v.ajuste), pitch:v.pitch, bearing:0 };
-  animar ? mapa.easeTo({ ...cam, duration:600 }) : mapa.jumpTo(cam);
+  animar && !reduceMovimiento.matches ? mapa.easeTo({ ...cam, duration:600 }) : mapa.jumpTo(cam);
 }
 
 document.querySelectorAll("#vistas button").forEach(b => b.onclick = () => {
@@ -261,37 +359,174 @@ function aplicarVista() {
   const base = conRelieve ? BASE_RELIEVE : BASE_NORMAL;
   Object.entries(base).forEach(([k, v]) => mapa.setPaintProperty("base", k, v));
   mapa.setLayoutProperty("sombras", "visibility", conRelieve ? "visible" : "none");
-  mapa.setPaintProperty("fondo", "background-color", conRelieve ? "#EADFC4" : (OSCURO ? "#1B201E" : "#F2EFE9"));
+  mapa.setPaintProperty("fondo", "background-color", conRelieve ? "#EADFC4" : (OSCURO ? "#101B30" : "#E8F0F6"));
   if (vistaActual === "relieve") ajustarRelieve(); else mapa.setTerrain(null);
+}
+
+// La lista y el mapa comparten los identificadores de destino.
+let destinoFiltrado = null;
+let destinoFijado = null;
+let pedidoActivo = null;
+function mostrarDestino(id, pedido = null) {
+  if (!mapa.getLayer("destino-activo")) return;
+  mapa.setFilter("destino-activo", ["==", ["get", "id"], id ?? -1]);
+  const destino = destinosPorId.get(id);
+  if (!destino) {
+    ficha.remove();
+    return;
+  }
+  const bloque = document.createElement("div");
+  const titulo = document.createElement("strong");
+  titulo.textContent = pedido ? `Pedido #${pedido.id} · ${destino.ciudad}` : destino.ciudad;
+  const datos = document.createElement("div");
+  datos.textContent = pedido ? `Límite ${pedido.limite} · ${num(pedido.unidades)} uds` :
+    `${NPAIS[destino.pais] || destino.pais} · ${destino.pedidos} pedidos`;
+  bloque.append(titulo, datos);
+  ficha.setLngLat([destino.lon, destino.lat]).setDOMContent(bloque).addTo(mapa);
+}
+
+function listarPedidos() {
+  const clave = document.getElementById("buscar-pedido").value.trim().toLocaleLowerCase("es");
+  const seleccion = D.pedidos.filter(p =>
+    (destinoFiltrado === null || p.destino === destinoFiltrado) &&
+    `${p.id} ${p.cliente} ${p.ciudad} ${p.pais}`.toLocaleLowerCase("es").includes(clave));
+  const nombre = destinosPorId.get(destinoFiltrado)?.ciudad;
+  document.getElementById("ps").textContent = nombre ? `${seleccion.length} pedidos en ${nombre}` :
+    `${seleccion.length} pedidos · por límite de entrega`;
+  document.getElementById("limpiar-destino").hidden = destinoFiltrado === null;
+  const lista = document.getElementById("lista");
+  lista.replaceChildren();
+  if (!seleccion.length) {
+    const vacio = document.createElement("p");
+    vacio.className = "sin-pedidos";
+    vacio.textContent = clave ? "No hay pedidos que coincidan." : "No hay pedidos pendientes.";
+    lista.append(vacio);
+  }
+  seleccion.slice(0, 40).forEach(p => {
+    const boton = document.createElement("button");
+    boton.type = "button";
+    boton.className = "pedido";
+    boton.dataset.pedido = p.id;
+    boton.classList.toggle("activo", p.id === pedidoActivo);
+    boton.setAttribute("aria-pressed", p.id === pedidoActivo);
+    const titulo = document.createElement("strong");
+    titulo.textContent = `#${p.id} · ${p.ciudad}`;
+    const codigo = document.createElement("span");
+    codigo.className = "codigo";
+    const urgente = p.horas !== null && p.horas < 24;
+    if (urgente) codigo.classList.add(p.horas < 0 ? "vencido" : "aviso");
+    else codigo.dataset.pais = p.pais;
+    codigo.textContent = urgente ? (p.horas < 0 ? "Vencido" : "Próximo") : p.pais;
+    const cliente = document.createElement("span");
+    cliente.className = "cliente";
+    cliente.textContent = p.cliente;
+    const plazo = document.createElement("span");
+    plazo.className = "plazo mono";
+    plazo.textContent = p.limite;
+    boton.append(titulo, codigo, cliente, plazo);
+    boton.addEventListener("mouseenter", () => mostrarDestino(p.destino, p));
+    boton.addEventListener("focus", () => mostrarDestino(p.destino, p));
+    boton.addEventListener("mouseleave", () => mostrarDestino(destinoFijado));
+    boton.addEventListener("blur", () => mostrarDestino(destinoFijado));
+    boton.onclick = () => {
+      const destino = destinosPorId.get(p.destino);
+      if (!destino) return;
+      pedidoActivo = p.id;
+      destinoFijado = p.destino;
+      lista.querySelectorAll(".pedido").forEach(fila => {
+        const activa = Number(fila.dataset.pedido) === pedidoActivo;
+        fila.classList.toggle("activo", activa);
+        fila.setAttribute("aria-pressed", activa);
+      });
+      document.getElementById("entrada").hidden = true;
+      mapa.easeTo({center:[destino.lon, destino.lat], zoom:Math.max(mapa.getZoom(), 7),
+                   duration:reduceMovimiento.matches ? 0 : 650});
+      mostrarDestino(p.destino, p);
+    };
+    lista.append(boton);
+  });
+  if (seleccion.length > 40) {
+    const ayuda = document.createElement("p");
+    ayuda.className = "sin-pedidos";
+    ayuda.textContent = "Se muestran los 40 primeros pedidos. Usa el buscador para localizar otro.";
+    lista.append(ayuda);
+  }
 }
 
 // Panel de rutas
 let activa = null;
-function elegir(id, desdeLista) {
+function elegir(id, animar = true) {
   activa = id;
   if (mapa.getLayer("ruta-activa")) {
     mapa.setFilter("ruta-activa", ["==", ["get", "id"], id === null ? -1 : id]);
     mapa.setPaintProperty("rutas", "line-opacity", id === null ? 0.5 : 0.2);
   }
-  if (id !== null && desdeLista) {
+  if (id !== null) {
     const f = rutas.features.find(x => x.id === id), b = new maplibregl.LngLatBounds();
     f.geometry.coordinates.forEach(c => b.extend(c));
-    encuadrar(b, 8);
+    encuadrar(b, 8, animar);
+  } else {
+    encuadrar();
   }
-  document.querySelectorAll(".ruta").forEach(el => el.classList.toggle("activa", Number(el.dataset.id) === id));
+  document.querySelectorAll(".ruta").forEach(el => {
+    const seleccionada = Number(el.dataset.id) === id;
+    el.classList.toggle("activa", seleccionada);
+    el.setAttribute("aria-pressed", seleccionada);
+  });
   const el = document.querySelector(`.ruta[data-id="${id}"]`);
-  if (el && !desdeLista) el.scrollIntoView({ block:"nearest" });
+  const lista = document.getElementById("lista");
+  if (el && (el.offsetTop < lista.scrollTop || el.offsetTop + el.offsetHeight > lista.scrollTop + lista.clientHeight)) {
+    lista.scrollTop = Math.max(0, el.offsetTop - 8);
+  }
+  mostrarItinerario(D.rutas.find(r => r.id === id));
 }
-if (D.rutas && D.rutas.length) {
+
+function mostrarItinerario(ruta) {
+  const detalle = document.getElementById("detalle");
+  detalle.replaceChildren();
+  detalle.hidden = !ruta;
+  if (!ruta) return;
+  const titulo = document.createElement("h2");
+  titulo.textContent = `Camión ${ruta.camion} · viaje ${ruta.viaje}`;
+  const nota = document.createElement("p");
+  nota.textContent = "Llegada prevista · margen hasta el límite actual";
+  const paradas = document.createElement("ol");
+  ruta.paradas.forEach(p => {
+    const parada = document.createElement("li");
+    const nombre = document.createElement("strong");
+    nombre.textContent = `${p.ciudad} · pedido ${p.pedido}`;
+    const hora = document.createElement("p");
+    const minutos = Math.abs(p.margen_min);
+    const margen = p.margen_min === null ? "sin límite registrado" :
+      `${p.margen_min < 0 ? "fuera de plazo por " : "margen "}${minutos >= 60 ? num(minutos / 60, 1) + " h" : Math.ceil(minutos) + " min"}`;
+    hora.textContent = `${p.llegada} · ${margen}`;
+    parada.append(nombre, hora);
+    paradas.append(parada);
+  });
+  detalle.append(titulo, nota, paradas);
+}
+if (D.inicio) {
+  document.getElementById("busqueda").hidden = false;
+  document.getElementById("pt").textContent = "Pedidos por entregar";
+  document.getElementById("buscar-pedido").oninput = listarPedidos;
+  document.getElementById("limpiar-destino").onclick = () => {
+    destinoFiltrado = destinoFijado = null;
+    mostrarDestino(null);
+    listarPedidos();
+  };
+  listarPedidos();
+} else if (D.rutas && D.rutas.length) {
   document.getElementById("pt").textContent = D.titulo;
   document.getElementById("ps").textContent = D.subtitulo;
   document.getElementById("lista").innerHTML = D.rutas.map(r =>
-    `<div class="ruta" data-id="${r.id}"><span class="id mono">C${r.camion}·V${r.viaje}</span>`
+    `<button type="button" class="ruta" data-id="${r.id}" aria-pressed="false"><span class="id mono">C${r.camion}·V${r.viaje}</span>`
     + `<span>${r.paradas.length} parada${r.paradas.length === 1 ? "" : "s"} · <span class="mono">${num(r.unidades)}</span> uds</span>`
-    + `<span class="km mono">${num(r.km)} km</span><span class="dest">${r.paradas.join(" · ")}</span></div>`).join("");
-  document.querySelectorAll(".ruta").forEach(el => el.onclick = () => {
+    + `<span class="km mono">${num(r.km)} km</span><span class="dest"></span></button>`).join("");
+  document.querySelectorAll(".ruta").forEach((el, i) => {
     const id = Number(el.dataset.id);
-    if (activa === id) { elegir(null, false); encuadrar(); } else elegir(id, true);
+    el.style.setProperty("--ruta-color", COLORES_RUTA[i % COLORES_RUTA.length]);
+    el.querySelector(".dest").textContent = D.rutas[i].paradas.map(p => p.ciudad).join(" · ");
+    el.onclick = () => elegir(activa === id ? null : id);
   });
 } else {
   document.getElementById("wrap").classList.add("sin-panel");
@@ -299,6 +534,7 @@ if (D.rutas && D.rutas.length) {
 }
 // El iframe puede no tener aún su tamaño final
 // El encuadre inicial se hace al cargar el estilo, cuando el iframe ya tiene su tamaño.
+}
 </script>
 </body>
 </html>

@@ -70,4 +70,6 @@ UNION ALL SELECT 'TramosCarretera: 127 x 127 puntos', (SELECT COUNT(*) FROM Tram
 UNION ALL SELECT 'Todos los tramos distintos tienen km y tiempo',
     (SELECT COUNT(*) FROM TramosCarretera WHERE PuntoOrigen <> PuntoDestino AND (Km <= 0 OR MinutosCamion <= 0)) = 0
 UNION ALL SELECT 'Velocidad media del camion entre 40 y 90 km/h',
-    (SELECT AVG(Km / (MinutosCamion / 60)) FROM TramosCarretera WHERE PuntoOrigen <> PuntoDestino) BETWEEN 40 AND 90;
+    (SELECT AVG(Km / (MinutosCamion / 60)) FROM TramosCarretera WHERE PuntoOrigen <> PuntoDestino) BETWEEN 40 AND 90
+UNION ALL SELECT 'ReferenciasImportacionPedido: no hay importaciones iniciales',
+    (SELECT COUNT(*) FROM ReferenciasImportacionPedido) = 0;

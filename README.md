@@ -14,7 +14,7 @@ Proyecto del Máster de FP en Inteligencia Artificial y Big Data (Stucom).
 | --- | --- |
 | Base de datos `BDIADelivery` (datos, costes, flota, reglas, vistas) | Hecha y validada en CI |
 | Optimizador de rutas y flota mínima, con límites demostrados | Hecho y probado en CI |
-| Interfaz con mapa de rutas (Streamlit) | Hecha |
+| RoutePulse (React) y prototipo Streamlit | Disponibles |
 | Documentación (memoria) | En curso |
 
 ## Estructura
@@ -28,12 +28,15 @@ database/
   05_flota_conductores.sql       70 camiones y 60 conductores ficticios
   06_carreteras.sql              Tablas de km/tiempos y trazados por carretera real
   07_matriz_carretera.sql        Matriz 127 x 127 por carretera (OSRM), generada
+  08_importacion_pedidos.sql     Referencias únicas de los pedidos importados desde Excel
   original/script_sqlserver.sql  Export original de SQL Server (UTF-16), fuente de los scripts
   tests/verificar.sql            Comprobaciones de datos, vistas y costes
   tests/probar_triggers.sql      Prueba de los triggers (se deshace con ROLLBACK)
 tools/                           Scripts de Python que generan y validan los SQL
 analysis/                        Resultados de análisis (CSV y mapas)
 docs/                            Documentación del proyecto
+frontend/                        Interfaz RoutePulse en React, TypeScript y Tailwind CSS
+webapp.py                        API local y servidor de la interfaz React
 .github/                         Pipeline de CI y plantillas de issues y pull requests
 ```
 
@@ -50,6 +53,9 @@ En MySQL Workbench, abre y ejecuta **en este orden** cada script con el rayo (*E
 5. `database/05_flota_conductores.sql`
 6. `database/06_carreteras.sql`
 7. `database/07_matriz_carretera.sql`
+8. `database/08_importacion_pedidos.sql`
+
+En una base ya instalada con los scripts 01 a 07, ejecuta solo el script 08 para habilitar la importación de pedidos.
 
 Desde la línea de comandos:
 
@@ -105,23 +111,42 @@ Con `UsarCarreteras = 1` (por defecto), el optimizador usa los km y tiempos por 
 
 En la simulación, el trazado de cada tramo se pide a OSRM la primera vez y se guarda en `GeometriaTramos`. Sin conexión, la ruta se dibuja en línea recta. Datos de rutas © colaboradores de OpenStreetMap (ODbL).
 
-## Interfaz (Streamlit)
+## RoutePulse (React)
+
+Con la base de datos configurada y las dependencias Python instaladas, compila la interfaz con Node.js 24 y pnpm 11:
+
+```powershell
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend build
+.\.venv\Scripts\python.exe webapp.py
+```
+
+Abre [RoutePulse](http://localhost:8082). Para desarrollar la interfaz, deja `webapp.py` en marcha y ejecuta `pnpm --dir frontend dev` en otra terminal. Vite redirige `/api` al servidor local.
+
+1. En **Planificar**, elige el escenario. El lote usa todos los pedidos pendientes por defecto. La búsqueda y el filtro por país ayudan a localizarlos. Usa **Personalizar lote** para calcular un lote específico.
+2. Pulsa **Calcular rutas**. Revisa los pedidos cubiertos, los viajes, los camiones y el coste. Selecciona un viaje para ver sus paradas y horas previstas. El cálculo usa la matriz disponible en la base de datos. La línea discontinua del mapa representa la secuencia de paradas de forma esquemática.
+3. Guarda el resultado válido en **Planes**. Desde ahí puedes abrir un viaje, reproducirlo o comparar planes del mismo escenario con el mismo conjunto de pedidos. En **Pedidos** puedes importar un Excel con la plantilla o crear un pedido de forma manual. **Datos** incluye los catálogos de clientes, productos y destinos.
+
+Las coordenadas se usan para la simulación académica. La accesibilidad física de cada destino en tráiler queda fuera de esta simulación. El mapa base de OpenStreetMap se carga por internet.
+
+## Prototipo anterior (Streamlit)
 
 ```bash
 .venv/Scripts/streamlit run app.py      # abre http://localhost:8501
 ```
 
-El menú lateral agrupa las páginas en cuatro secciones. El tema (paleta, tipografía IBM Plex) está en `.streamlit/config.toml` y los componentes comunes (cabeceras, indicadores, gráficos) en `interfaz/estilo.py`.
+RoutePulse usa una barra superior con acceso directo a Inicio, Red, Planificación y Comparar. Abre **Datos** para gestionar los pedidos o importar Excel, y **Más** para acceder a la simulación, la flota, los parámetros o la apariencia. El tema y la tipografía Inter se definen en `.streamlit/config.toml`. Los componentes comunes están en `interfaz/estilo.py` e `interfaz/tema.css`.
 
 | Sección | Página | Qué hace |
 | --- | --- | --- |
-| Operación | Resumen | Pedidos pendientes, primer límite de entrega, camiones disponibles, mapa de destinos y pedidos más urgentes |
-| | Mapa de la red | Destinos de España, Portugal y Andorra y todas las rutas de una planificación; al elegir una ruta de la lista se resalta en el mapa |
+| Operación | Inicio | Centro de operaciones con indicadores y un mapa vinculado a la lista de pedidos. Busca por pedido, cliente o destino, selecciona un pedido para localizarlo o pulsa un punto del mapa para ver sus pedidos. «Ver red de distribución» acerca el mapa al área de Mataró, y «Ir al mapa» abre la vista sin animación |
+| | Mapa de la red | Destinos de España, Portugal y Andorra. Al elegir un viaje se resalta su ruta y se muestran los pedidos, la llegada prevista y el margen hasta el límite actual de cada entrega |
 | | Simulación | Eliges una planificación y un viaje, y el camión se mueve por el mapa. Muestra conductor, matrícula, estado (conduciendo, pausa, descanso diario, descarga), velocidad, km, horas al volante del día y seguidas, carga a bordo, próxima parada, pausas y descansos en el mapa y una línea de tiempo en la que se puede hacer clic. Debajo, qué transporta (familias y régimen de temperatura) y el itinerario con el margen de cada entrega |
-| Planificación | Planificar rutas | Calcula una planificación nueva con el algoritmo elegido (con camiones de más, si se quiere entregar antes), muestra qué está demostrado (camiones, viajes o coste), la entrega media y la vida útil mínima al llegar, el calendario de viajes de cada camión y la guarda con camión y conductor asignados |
-| | Comparar escenarios | Coste frente a camiones, coste, CO2 y ocupación de todas las planificaciones, por tipo de camión |
+| Planificación | Planificar rutas | Configura el lote y el objetivo junto al mapa de los pedidos seleccionados. Antes de guardar, revisa la cobertura, las sobrecargas, las cargas anticipadas y las entregas fuera de plazo, además del resultado de la optimización y la inversión estimada. Una vez guardado el plan, abre un viaje concreto en el mapa o en la simulación |
+| | Comparar escenarios | Filtra por escenario y lote exacto de pedidos guardados. Muestra los pedidos del lote, compara coste, camiones, CO2 y ocupación, y abre un viaje concreto en el mapa o en la simulación |
 | Datos | Pedidos | Pedidos con sus fechas de fabricación, caducidad, límite de entrega y horas de reparto, con filtros y búsqueda |
 | | Nuevo pedido | Alta de un pedido con sus líneas |
+| | Importar pedidos | Descarga la plantilla Excel, revisa las incidencias por hoja, fila y campo, y confirma el lote en un escenario |
 | | Productos y destinos | Catálogo de productos por régimen de temperatura y caducidad, y destinos con horario y distancia a Mataró |
 | | Flota y conductores | Camiones y conductores, y los viajes, horas y km de cada uno en una planificación |
 | Configuración | Parámetros | Coste por km de cada camión desglosado, parámetros del sistema y precios de combustible |
@@ -130,9 +155,17 @@ Los mapas cargan MapLibre y Leaflet, el mapa base de OpenStreetMap, el relieve (
 
 `database/05_flota_conductores.sql` (generado con `tools/generar_flota.py`) carga 70 camiones y 60 conductores **ficticios**. Al guardar una planificación, cada viaje recibe un camión del tipo elegido y un conductor que haya descansado 11 h desde su viaje anterior.
 
+### Importar pedidos desde Excel
+
+1. Abre **Datos → Importar pedidos** y descarga la plantilla `.xlsx`. Completa **Pedidos** y **Líneas** con la misma referencia para cada pedido en ambas hojas. Sustituye la fila de ejemplo y conserva las cabeceras. En la aplicación puedes buscar los códigos de cliente, destino y producto.
+2. Selecciona el escenario de destino, sube el Excel y pulsa **Validar archivo**. Corrige las incidencias indicadas y vuelve a cargar el archivo. La aplicación comprueba los datos obligatorios, los códigos del catálogo, las referencias repetidas, las cantidades y que cada pedido quepa completo en un vehículo.
+3. Pulsa **Confirmar importación**. El lote se guarda completo en una transacción y la aplicación muestra la relación entre las referencias del Excel y los pedidos creados. La misma referencia solo se puede importar una vez por escenario. Pulsa **Planificar este escenario** para incluir los nuevos pedidos en el lote pendiente.
+
+Los destinos sin una matriz completa pueden hacer que el planificador use distancias estimadas.
+
 ## Regenerar los scripts
 
-Los SQL de `database/` se generan desde el export original con los scripts de `tools/`. El pipeline comprueba que se regeneran idénticos.
+Los scripts SQL generados indican el comando en su cabecera. El pipeline comprueba que los scripts 01, 03 y 05 se regeneran sin cambios.
 
 ```bash
 pip install -r requirements.txt
