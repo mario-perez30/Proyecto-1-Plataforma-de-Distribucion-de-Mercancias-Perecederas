@@ -1,0 +1,129 @@
+{
+  "scenario": {
+    "seed": 50040,
+    "orders": 500,
+    "sha256": "79148843651e4c36cc95276237c2f188e4e0fcca00d8bc66d4fc5617dbfb79c6",
+    "lines": 50000,
+    "line_unit_max": 499,
+    "units_total": 2307501,
+    "max_order_units": 7591,
+    "over_capacity_orders": 0,
+    "distinct_destinations": 120,
+    "countries": {
+      "ES": 500
+    },
+    "first_order": "2026-11-12T11:26:37",
+    "simultaneous_pending_at": "2026-11-25T17:26:37",
+    "first_ready": "2026-11-28T06:00:00",
+    "last_ready": "2026-12-11T06:00:00",
+    "first_deadline": "2026-12-04T00:00:00",
+    "last_deadline": "2026-12-17T00:00:00",
+    "ready_dates": 14,
+    "deadlines": 14,
+    "vehicle_capacity": 33000,
+    "vehicle_price": 190000.0,
+    "db_vehicles": 10,
+    "db_drivers": 60,
+    "road_matrix": false,
+    "rules": {
+      "CaducidadModoEnunciado": 0,
+      "DiasInicioFabricacion": 1,
+      "MargenSeguridadCaducidadH": 24
+    },
+    "search_budget_seconds": 120
+  },
+  "results": [
+    {
+      "algorithm": "directo",
+      "vehicles": 60,
+      "trips": 500,
+      "km": 696437.54,
+      "delivery_cost": 1013422.05,
+      "purchasing_cost": 11400000.0,
+      "outsourcing_cost": 704204.72,
+      "execution_seconds": 0.097,
+      "min_slack_minutes": 0.16,
+      "delivery_errors": {
+        "missing": 0,
+        "duplicates": 0,
+        "overloaded_trips": 0,
+        "early_loading": 0,
+        "late": 0,
+        "unassigned_or_duplicated_trip": 0,
+        "vehicle_overlap": 0,
+        "infeasible_trips": 0
+      },
+      "drivers_used": 60,
+      "trips_without_db_driver": 73,
+      "parameters": {
+        "segundos": 120,
+        "coste_fijo_viaje": 10000.0,
+        "id_tipo_vehiculo": 3
+      }
+    },
+    {
+      "algorithm": "clarke-wright",
+      "vehicles": 21,
+      "trips": 77,
+      "km": 118398.6,
+      "delivery_cost": 176560.73,
+      "purchasing_cost": 3990000.0,
+      "outsourcing_cost": 704204.72,
+      "execution_seconds": 0.195,
+      "min_slack_minutes": 1.57,
+      "delivery_errors": {
+        "missing": 0,
+        "duplicates": 0,
+        "overloaded_trips": 0,
+        "early_loading": 0,
+        "late": 0,
+        "unassigned_or_duplicated_trip": 0,
+        "vehicle_overlap": 0,
+        "infeasible_trips": 0
+      },
+      "drivers_used": 25,
+      "trips_without_db_driver": 0,
+      "parameters": {
+        "segundos": 120,
+        "coste_fijo_viaje": 10000.0,
+        "id_tipo_vehiculo": 3
+      }
+    },
+    {
+      "algorithm": "flota",
+      "vehicles": 19,
+      "trips": 77,
+      "km": 118398.6,
+      "delivery_cost": 176560.73,
+      "purchasing_cost": 3610000.0,
+      "outsourcing_cost": 704204.72,
+      "execution_seconds": 120.579,
+      "min_slack_minutes": 86.71,
+      "delivery_errors": {
+        "missing": 0,
+        "duplicates": 0,
+        "overloaded_trips": 0,
+        "early_loading": 0,
+        "late": 0,
+        "unassigned_or_duplicated_trip": 0,
+        "vehicle_overlap": 0,
+        "infeasible_trips": 0
+      },
+      "drivers_used": 25,
+      "trips_without_db_driver": 0,
+      "parameters": {
+        "segundos": 120,
+        "coste_fijo_viaje": 0.0,
+        "id_tipo_vehiculo": 3,
+        "camiones_minimos": 2,
+        "flota_optima": false,
+        "cota_coste": null,
+        "margen_pct": null,
+        "camiones_extra": 0,
+        "espera_media_h": 1.5,
+        "espera_sin_adelantar_h": 3.84,
+        "espera_minima_h": 0.0
+      }
+    }
+  ]
+}
