@@ -1,0 +1,82 @@
+# Tema visual de la interfaz (streamlit run app.py lo lee automáticamente).
+# Paleta: fondo gris papel, tinta casi negra, azul "puerto" para acciones y
+# colores de dato reservados (países, estados del conductor) en interfaz/estilo.py.
+
+[server]
+runOnSave = false
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+# Opciones comunes a los dos temas; los colores están en [theme.light] y [theme.dark].
+# El usuario elige claro u oscuro en la barra lateral (o en el menú ⋮ > Settings).
+showWidgetBorder = true
+baseRadius = "4px"
+buttonRadius = "4px"
+baseFontSize = 15
+font = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+headingFont = "IBM Plex Sans, system-ui, sans-serif"
+headingFontWeights = 600
+headingFontSizes = ["1.75rem", "1.25rem", "1.05rem", "0.95rem"]
+codeFont = "IBM Plex Mono, ui-monospace, monospace"
+metricValueFontSize = "1.5rem"
+metricValueFontWeight = 500
+
+[theme.light]
+primaryColor = "#1F4E79"
+backgroundColor = "#F5F5F2"
+secondaryBackgroundColor = "#EBECE7"
+textColor = "#1C2321"
+linkColor = "#1F4E79"
+borderColor = "#D6D8D1"
+dataframeBorderColor = "#E1E3DC"
+dataframeHeaderBackgroundColor = "#E3ECF5"
+dataframeHeaderTextColor = "#1F4E79"
+redColor = "#B42318"
+orangeColor = "#C05621"
+yellowColor = "#B7791F"
+blueColor = "#2B6CB0"
+greenColor = "#2F855A"
+violetColor = "#6B46C1"
+grayColor = "#6B7570"
+chartCategoricalColors = ["#2B6CB0", "#C05621", "#2F855A", "#6B46C1", "#B7791F"]
+chartSequentialColors = ["#E3ECF5", "#C3D5E8", "#9DBBDA", "#739DC9", "#4C7FB5", "#2B6CB0", "#235A93", "#1C4876", "#16395E", "#102A45"]
+
+[theme.light.sidebar]
+# Barra lateral azul marino: da color a la aplicación sin cargar el contenido.
+backgroundColor = "#16324F"
+secondaryBackgroundColor = "#1F4266"
+textColor = "#DCE6F0"
+borderColor = "#2A4E74"
+primaryColor = "#F2B544"
+
+[theme.dark]
+primaryColor = "#4A8CC9"
+backgroundColor = "#151918"
+secondaryBackgroundColor = "#242A28"
+textColor = "#E6E8E3"
+linkColor = "#9CC3EA"
+borderColor = "#343B38"
+dataframeBorderColor = "#2E3532"
+dataframeHeaderBackgroundColor = "#1E3550"
+dataframeHeaderTextColor = "#9CC3EA"
+redColor = "#F07A6E"
+orangeColor = "#E08A4E"
+yellowColor = "#E0A84A"
+blueColor = "#5B9BD5"
+greenColor = "#5FBF8A"
+violetColor = "#A68BEA"
+grayColor = "#9AA39E"
+chartCategoricalColors = ["#5B9BD5", "#E08A4E", "#5FBF8A", "#A68BEA", "#E0A84A"]
+chartSequentialColors = ["#16283A", "#1B3550", "#214367", "#28527F", "#2F6297", "#3C73AB", "#5287BC", "#6E9DCB", "#8EB4D9", "#B2CCE6"]
+
+[theme.dark.sidebar]
+textColor = "#DCE3DF"
+primaryColor = "#F2B544"
+backgroundColor = "#101312"
+secondaryBackgroundColor = "#1E2321"
+borderColor = "#2A302E"
+
+[client]
+toolbarMode = "minimal"

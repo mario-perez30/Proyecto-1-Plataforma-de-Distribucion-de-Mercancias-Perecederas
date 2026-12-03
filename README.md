@@ -106,14 +106,22 @@ En la simulación, el trazado de cada tramo se pide a OSRM la primera vez y se g
 .venv/Scripts/streamlit run app.py      # abre http://localhost:8501
 ```
 
-| Página | Qué hace |
-| --- | --- |
-| Simulación en tiempo real | Eliges una planificación y una ruta, y el camión se mueve por el mapa (OpenStreetMap). Muestra conductor, matrícula, estado (conduciendo, pausa, descanso diario, descarga), velocidad, km, horas al volante del día y seguidas, carga a bordo, próxima parada, pausas y descansos en el mapa y una línea de tiempo en la que se puede hacer clic. Debajo, qué transporta (familias y régimen de temperatura) y el itinerario con el margen de cada entrega |
-| Planificar | Calcula una planificación nueva con el algoritmo elegido, muestra qué está demostrado (camiones, viajes o coste), la entrega media y la vida útil mínima al llegar, y la guarda con camión y conductor asignados |
-| Comparativa | Indicadores y gráficos de coste, camiones y CO2 de todas las planificaciones |
-| Pedidos | Pedidos con sus fechas de fabricación, caducidad, límite de entrega y horas de reparto, con filtro por país |
-| Flota y conductores | Camiones y conductores, y los viajes, horas y km de cada uno en una planificación |
-| Parámetros | Coste por km de cada camión, parámetros del sistema y precios de combustible |
+El menú lateral agrupa las páginas en cuatro secciones. El tema (paleta, tipografía IBM Plex) está en `.streamlit/config.toml` y los componentes comunes (cabeceras, indicadores, gráficos) en `interfaz/estilo.py`.
+
+| Sección | Página | Qué hace |
+| --- | --- | --- |
+| Operación | Resumen | Pedidos pendientes, primer límite de entrega, camiones disponibles, mapa de destinos y pedidos más urgentes |
+| | Mapa de la red | Destinos de España, Portugal y Andorra y todas las rutas de una planificación; al elegir una ruta de la lista se resalta en el mapa |
+| | Simulación | Eliges una planificación y un viaje, y el camión se mueve por el mapa. Muestra conductor, matrícula, estado (conduciendo, pausa, descanso diario, descarga), velocidad, km, horas al volante del día y seguidas, carga a bordo, próxima parada, pausas y descansos en el mapa y una línea de tiempo en la que se puede hacer clic. Debajo, qué transporta (familias y régimen de temperatura) y el itinerario con el margen de cada entrega |
+| Planificación | Planificar rutas | Calcula una planificación nueva con el algoritmo elegido (con camiones de más, si se quiere entregar antes), muestra qué está demostrado (camiones, viajes o coste), la entrega media y la vida útil mínima al llegar, el calendario de viajes de cada camión y la guarda con camión y conductor asignados |
+| | Comparar escenarios | Coste frente a camiones, coste, CO2 y ocupación de todas las planificaciones, por tipo de camión |
+| Datos | Pedidos | Pedidos con sus fechas de fabricación, caducidad, límite de entrega y horas de reparto, con filtros y búsqueda |
+| | Nuevo pedido | Alta de un pedido con sus líneas |
+| | Productos y destinos | Catálogo de productos por régimen de temperatura y caducidad, y destinos con horario y distancia a Mataró |
+| | Flota y conductores | Camiones y conductores, y los viajes, horas y km de cada uno en una planificación |
+| Configuración | Parámetros | Coste por km de cada camión desglosado, parámetros del sistema y precios de combustible |
+
+Los mapas cargan MapLibre y Leaflet, el mapa base de OpenStreetMap, el relieve (Terrain Tiles de AWS y sombreado de Esri) y la tipografía desde internet.
 
 `database/05_flota_conductores.sql` (generado con `tools/generar_flota.py`) carga 70 camiones y 60 conductores **ficticios**. Al guardar una planificación, cada viaje recibe un camión del tipo elegido y un conductor que haya descansado 11 h desde su viaje anterior.
 
