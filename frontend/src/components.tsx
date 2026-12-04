@@ -1,6 +1,22 @@
 import { ChevronRight, Clock3, Search, Truck, X } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { countries, numbers, when } from './types'
 import type { Order, Trip } from './types'
+
+export function Dialog({title, close, children, className = ''}: {
+  title: string; close: () => void; children: React.ReactNode; className?: string
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current
+    dialog?.showModal()
+    return () => { if (dialog?.open) dialog.close() }
+  }, [])
+  return <dialog className={`dialog ${className}`} ref={ref} aria-label={title} onClose={close}>
+    <div className="dialog-title"><h2>{title}</h2><button aria-label="Cerrar" onClick={() => ref.current?.close()}><X size={20}/></button></div>
+    {children}
+  </dialog>
+}
 
 export function Title({tag, title, description, children}: {tag?: string; title: string; description?: string; children?: React.ReactNode}) {
   return <div className="page-title">

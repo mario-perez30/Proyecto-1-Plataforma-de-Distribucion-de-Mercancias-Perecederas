@@ -1,18 +1,8 @@
-import { Download, Pause, Play, RotateCcw, Search, Upload, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { MapView } from './MapView'
-import { matches, OrderSearch, Title, TripList } from './components'
-import { algorithms, api, countries, euros, numbers, post, when } from './types'
-import type { Order, Playback, Point, Saved, Trip, Workspace } from './types'
-
-function Dialog({title, close, children}: {title: string; close: () => void; children: React.ReactNode}) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => { ref.current?.showModal() }, [])
-  return <dialog className="dialog" ref={ref} aria-label={title} onCancel={close}>
-    <div className="dialog-title"><h2>{title}</h2><button aria-label="Cerrar" onClick={close}><X size={20}/></button></div>
-    {children}
-  </dialog>
-}
+import { Download, Search, Upload, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Dialog, matches, OrderSearch, Title } from './components'
+import { api, countries, euros, numbers, post, when } from './types'
+import type { Order, Workspace } from './types'
 
 type ImportResult = {
   orders: {reference: string; lines: number; units: number}[]
@@ -187,111 +177,5 @@ export function DataView({workspace, kind, onImport, onRefresh, onPlan}: {
           <div key={name}><dt><small>{name}</small></dt><dd>{value}</dd></div>)}
       </dl>
     </Dialog>}
-  </div>
-}
-
-function PlaybackControl({data, time, change}: {data: Playback; time: number; change: (time: number) => void}) {
-  const [playing, setPlaying] = useState(false)
-  const [speed, setSpeed] = useState(3600)
-  useEffect(() => {
-    if (!playing) return
-    const tick = window.setTimeout(() => {
-      const next = Math.min(data.fin, time + speed * 80)
-      change(next)
-      if (next === data.fin) setPlaying(false)
-    },80)
-    return () => window.clearTimeout(tick)
-  }, [playing, time, data.fin, speed, change])
-  const event = data.eventos.find(e => time >= e.inicio && time < e.fin)
-  const labels: Record<string,string> = {conduccion:'En carretera', pausa:'Pausa', descanso:'Descanso', carga:'Cargando', descarga:'Descargando'}
-  return <div className="play-control">
-    <strong>{event ? labels[event.tipo] ?? event.tipo : 'Viaje terminado'}</strong>
-    <small>{when(time)} · {data.matricula} · {data.conductor}</small>
-    <input aria-label="Tiempo de simulación" type="range" min={data.inicio} max={data.fin} step={60000} value={time}
-      onChange={e => change(Number(e.target.value))}/>
-    <div className="toolbar">
-      <button className="btn btn-compact" onClick={() => { if (time === data.fin) change(data.inicio); setPlaying(!playing) }}>
-        {playing ? <Pause size={15}/> : <Play size={15}/>} {playing ? 'Pausa' : 'Reproducir'}</button>
-      <button className="btn btn-compact" aria-label="Reiniciar" onClick={() => {setPlaying(false);change(data.inicio)}}><RotateCcw size={15}/></button>
-      <select aria-label="Velocidad" value={speed} onChange={e => setSpeed(Number(e.target.value))}>
-        <option value="600">10 min/s</option><option value="3600">1 h/s</option><option value="14400">4 h/s</option>
-      </select>
-    </div>
-  </div>
-}
-
-const noOrders: Order[] = []
-export function SavedView({depot, workspace, initial}: {depot: Point; workspace: Workspace; initial?: number}) {
-  const [plans, setPlans] = useState<Saved[]>([])
-  const [plan, setPlan] = useState(initial)
-  const [selected, setSelected] = useState<number>()
-  const [routes, setRoutes] = useState<Trip[]>([])
-  const [playback, setPlayback] = useState<Playback>()
-  const [time, setTime] = useState(0)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [simulating, setSimulating] = useState(false)
-  useEffect(() => {
-    api<{plans: Saved[]}>('/plans').then(r => {setPlans(r.plans);setPlan(p => p ?? r.plans[0]?.id)})
-      .catch(e => setError(e.message)).finally(() => setLoading(false))
-  }, [])
-  useEffect(() => {
-    if (!plan) return
-    const controller = new AbortController()
-    setSelected(undefined); setPlayback(undefined); setRoutes([]); setError('')
-    api<{routes: Trip[]}>('/plans/' + plan,{signal:controller.signal}).then(r => setRoutes(r.routes))
-      .catch(e => {if (!controller.signal.aborted) setError(e.message)})
-    return () => controller.abort()
-  }, [plan])
-  const current = plans.find(p => p.id === plan)
-  const cohort = current ? plans.filter(p => p.scenario === current.scenario && p.cohort === current.cohort) : []
-  const trip = routes.find(r => r.id === selected)
-  async function simulate() {
-    if (!plan || !trip) return
-    setSimulating(true); setError('')
-    try {
-      const data = await api<Playback>('/plans/' + plan + '/trips/' + trip.id + '/playback')
-      setPlayback(data); setTime(data.inicio)
-    } catch (e) {setError((e as Error).message)} finally {setSimulating(false)}
-  }
-  const position = useMemo<[number,number] | null>(() => {
-    if (!playback) return null
-    const event = playback.eventos.find(e => time >= e.inicio && time < e.fin)
-    if (!event) return playback.puntos.at(-1) ?? null
-    const [a,b] = [playback.puntos[event.tramo], playback.puntos[event.tramo + 1]]
-    if (!a || !b) return a ?? playback.puntos[0]
-    const proportion = event.f0 + (event.f1-event.f0)*(time-event.inicio)/Math.max(1,event.fin-event.inicio)
-    return [a[0]+(b[0]-a[0])*proportion,a[1]+(b[1]-a[1])*proportion]
-  }, [playback,time])
-  function choose(id: number | undefined) { if (!simulating) {setSelected(id);setPlayback(undefined)} }
-  return <div className="page dispatch">
-    <Title tag="HISTORIAL DE REPARTO" title="Planes guardados" description="Compara los resultados de un mismo lote y revisa sus viajes.">
-      <select className="selected-plan" aria-label="Plan guardado" value={plan ?? ''} disabled={simulating}
-        onChange={e => setPlan(Number(e.target.value))}>{plans.map(p => <option key={p.id} value={p.id}>
-          Plan {p.id} · {p.orders} pedidos · {algorithms[p.algorithm] ?? p.algorithm}</option>)}</select>
-    </Title>
-    {error && <div className="error" role="alert">{error}</div>}
-    {!current ? <div className="content-card">{loading ? 'Cargando planes…' : 'Todavía no hay planes guardados.'}</div> : <>
-      <div className="dispatch-grid">
-        <section className="dispatch-panel">
-          <div className="panel-header"><div className="panel-kicker">{workspace.scenarios.find(s => s.IdEscenario === current.scenario)?.Nombre}</div>
-            <h2>Plan {current.id}</h2><p>{current.orders} pedidos · {current.trips} viajes · {euros.format(current.cost)}</p></div>
-          <div className="panel-scroll"><TripList routes={routes} selected={trip} onSelect={choose}/></div>
-          {playback ? <PlaybackControl key={trip?.id} data={playback} time={time} change={setTime}/>
-            : <div className="panel-footer"><button className="btn btn-primary full" disabled={!trip || simulating}
-              onClick={simulate}><Play size={16}/>{simulating ? 'Preparando viaje…' : 'Simular viaje'}</button></div>}
-        </section>
-        <MapView orders={noOrders} depot={depot} trips={routes} trip={trip} onSelect={() => {}} onTrip={choose} playback={position}/>
-      </div>
-      <section className="content-card mt-4">
-        <h2 className="mb-3">Comparar este lote · {current.orders} pedidos</h2>
-        <div className="table-wrap"><table>
-          <thead><tr>{['Plan','Método','Camiones','Viajes','Coste','Ocupación','CO₂','Fuera de plazo'].map(h => <th key={h}>{h}</th>)}</tr></thead>
-          <tbody>{cohort.map(p => <tr key={p.id}><td><button className="text-button" disabled={simulating} onClick={() => setPlan(p.id)}>Plan {p.id}</button></td>
-            <td>{algorithms[p.algorithm] ?? p.algorithm}</td><td>{p.trucks}</td><td>{p.trips}</td><td>{euros.format(p.cost)}</td>
-            <td>{p.utilization}%</td><td>{numbers.format(Math.round(p.emissions))} kg</td><td>{p.late ?? '—'}</td></tr>)}</tbody>
-        </table></div>
-      </section>
-    </>}
   </div>
 }

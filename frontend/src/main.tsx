@@ -1,10 +1,11 @@
-import { Activity, ArrowDownToLine, Box, CalendarClock, ChevronDown, CircleCheck, ClipboardList,
-  Compass, Database, MapPin, PanelsTopLeft, Route, Truck, Upload } from 'lucide-react'
+import { Activity, ArrowDownToLine, Box, CalendarClock, ChevronDown, ChevronRight, CircleCheck, ClipboardList,
+  Compass, Database, MapPin, PanelsTopLeft, Route, SlidersHorizontal, Truck, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { DataView, ImportDialog, SavedView } from './views'
+import { DataView, ImportDialog } from './views'
+import { SavedView } from './PlansView'
 import { MapView } from './MapView'
-import { matches, OrderSearch, Title, TripList } from './components'
+import { Dialog, matches, OrderSearch, Title, TripList } from './components'
 import { algorithms, api, countries, euros, numbers, post, when } from './types'
 import type { Draft, Workspace } from './types'
 import './styles.css'
@@ -14,7 +15,11 @@ const screens = [
   {id: 'planificar', title: 'Planificar', icon: Compass}, {id: 'pedidos', title: 'Pedidos', icon: ClipboardList},
   {id: 'planes', title: 'Planes guardados', icon: PanelsTopLeft}, {id: 'datos', title: 'Datos', icon: Database},
 ] as const
-const current = (): Screen => screens.find(s => s.id === window.location.hash.slice(1))?.id ?? 'planificar'
+const current = (): Screen => screens.find(s => s.id === window.location.hash.slice(1).split('/')[0])?.id ?? 'planificar'
+const currentPlan = () => {
+  const match = /^#planes\/([1-9]\d*)$/.exec(window.location.hash)
+  return match ? Number(match[1]) : undefined
+}
 
 function App() {
   const [screen, setScreen] = useState(current)
@@ -24,10 +29,10 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [problem, setProblem] = useState('')
   const [importing, setImporting] = useState(false)
-  const [activePlan, setActivePlan] = useState<number>()
+  const [activePlan, setActivePlan] = useState(currentPlan)
 
   useEffect(() => {
-    const change = () => setScreen(current())
+    const change = () => { setScreen(current()); setActivePlan(currentPlan()) }
     window.addEventListener('hashchange', change)
     return () => window.removeEventListener('hashchange', change)
   }, [])
@@ -43,7 +48,7 @@ function App() {
 
   const navigate = (next: Screen) => { setScreen(next); window.location.hash = next }
   const reload = () => setRefresh(n => n + 1)
-  const openPlan = (id: number) => { setActivePlan(id); navigate('planes') }
+  const openPlan = (id: number) => { window.location.hash = `planes/${id}` }
   return <div className="app-shell">
     <aside className="rail">
       <a className="brand-sign" href="#planificar" aria-label="RoutePulse, inicio"><Route size={23}/></a>
@@ -74,7 +79,7 @@ function App() {
             </div>
             {screen === 'pedidos' && <DataView workspace={workspace} kind="orders" onImport={() => setImporting(true)}
               onRefresh={reload} onPlan={() => navigate('planificar')}/>}
-            {screen === 'planes' && <SavedView depot={workspace.depot} workspace={workspace} initial={activePlan} />}
+            {screen === 'planes' && <SavedView depot={workspace.depot} workspace={workspace} plan={activePlan} />}
             {screen === 'datos' && <DataView workspace={workspace} kind="catalog" onImport={() => setImporting(true)}
               onRefresh={reload} onPlan={() => navigate('planificar')}/>}
           </>}
@@ -99,6 +104,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
   const [algorithm, setAlgorithm] = useState('flota')
   const [seconds, setSeconds] = useState(15)
   const [extra, setExtra] = useState(1)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [draft, setDraft] = useState<Draft>()
   const [tripId, setTripId] = useState<number>()
   const [saved, setSaved] = useState<number>()
@@ -153,8 +159,8 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
         {workspace.scenarios.map(s => <option key={s.IdEscenario} value={s.IdEscenario}>{s.Nombre}</option>)}
       </select><ChevronDown size={16}/></div>
     </Title>
-    <div className="dispatch-grid">
-      <section className="dispatch-panel" aria-label={draft ? 'Resultado de planificación' : 'Lote de reparto'}>
+    <div className="dispatch-grid planner-grid">
+      <section className={draft ? 'dispatch-panel' : 'dispatch-panel orders-panel'} aria-label={draft ? 'Resultado de planificación' : 'Lote de reparto'}>
         {draft ? <>
           <div className="panel-header"><div className="panel-kicker"><Activity size={15}/> RESULTADO DEL REPARTO</div>
             <h2>{draft.valid ? draft.optimal ? 'Objetivo demostrado' : 'Mejor plan encontrado' : 'Revisa el resultado'}</h2>
@@ -221,22 +227,11 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
             </div>)}
           </div>
           <div className="panel-footer">
-            <details className="advanced"><summary>Objetivo y vehículo <ChevronDown size={15}/></summary>
-              <label>Objetivo<select value={goal} disabled={busy} onChange={e => setGoal(e.target.value)}>
-                <option value="few">Usar menos camiones</option><option value="early">Entregar antes</option>
-              </select></label>
-              <label>Tipo de vehículo<select value={vehicle} disabled={busy} onChange={e => setVehicle(Number(e.target.value))}>
-                {workspace.vehicles.map(v => <option value={v.IdTipoVehiculo} key={v.IdTipoVehiculo}>{v.TipoVehiculo}</option>)}
-              </select></label>
-              <details className="advanced nested"><summary>Opciones avanzadas <ChevronDown size={15}/></summary>
-                {goal === 'early' ? <label>Camiones adicionales<input type="number" min={1} max={10} value={extra}
-                  disabled={busy} onChange={e => setExtra(Number(e.target.value))}/></label>
-                  : <label>Algoritmo<select value={algorithm} disabled={busy} onChange={e => setAlgorithm(e.target.value)}>
-                    {Object.entries(algorithms).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
-                <label>Tiempo de búsqueda (s)<input type="number" min={5} max={300} value={seconds}
-                  disabled={busy} onChange={e => setSeconds(Number(e.target.value))}/></label>
-              </details>
-            </details>
+            <button className="settings-trigger" aria-haspopup="dialog" disabled={busy || loading} onClick={() => setSettingsOpen(true)}>
+              <span className="settings-icon"><SlidersHorizontal size={17}/></span>
+              <span><b>Objetivo y vehículo</b><small>{goal === 'early' ? 'Entregar antes' : 'Usar menos camiones'}</small></span>
+              <ChevronRight className="settings-chevron" size={17}/>
+            </button>
             {error && <p className="error" role="alert">{error}</p>}
             <button className="btn btn-primary full mobile-cta" disabled={busy || loading || !picked.length || !vehicle} onClick={calculate}>
               {busy ? <span className="spinner"/> : <Route size={18}/>}
@@ -252,6 +247,28 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
           <span><Truck size={15}/> <b>{workspace.available}</b> vehículos disponibles</span></div>
       </div>
     </div>
+    {settingsOpen && <Dialog title="Objetivo y vehículo" className="settings-dialog" close={() => setSettingsOpen(false)}>
+      <div className="settings-fields">
+        <label className="form-field">Objetivo<select value={goal} onChange={e => setGoal(e.target.value)}>
+          <option value="few">Usar menos camiones</option><option value="early">Entregar antes</option>
+        </select></label>
+        <label className="form-field">Tipo de vehículo<select value={vehicle} onChange={e => setVehicle(Number(e.target.value))}>
+          {workspace.vehicles.map(v => <option value={v.IdTipoVehiculo} key={v.IdTipoVehiculo}>{v.TipoVehiculo}</option>)}
+        </select></label>
+      </div>
+      <details className="settings-advanced">
+        <summary><SlidersHorizontal size={16}/> <span>Opciones avanzadas</span> <ChevronDown className="settings-chevron" size={16}/></summary>
+        <div className="settings-fields">
+          {goal === 'early' ? <label className="form-field">Camiones adicionales<input type="number" min={1} max={10} value={extra}
+            onChange={e => setExtra(Number(e.target.value))}/></label>
+            : <label className="form-field">Algoritmo<select value={algorithm} onChange={e => setAlgorithm(e.target.value)}>
+              {Object.entries(algorithms).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
+          <label className="form-field">Tiempo de búsqueda (s)<input type="number" min={5} max={300} value={seconds}
+            onChange={e => setSeconds(Number(e.target.value))}/></label>
+        </div>
+      </details>
+      <form method="dialog" className="settings-actions"><button className="btn btn-primary">Listo</button></form>
+    </Dialog>}
   </div>
 }
 
