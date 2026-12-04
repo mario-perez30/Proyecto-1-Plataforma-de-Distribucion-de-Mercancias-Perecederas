@@ -123,9 +123,9 @@ pnpm --dir frontend build
 
 Abre [RoutePulse](http://localhost:8082). Para desarrollar la interfaz, deja `webapp.py` en marcha y ejecuta `pnpm --dir frontend dev` en otra terminal. Vite redirige `/api` al servidor local.
 
-1. En **Planificar**, elige el escenario. El lote usa todos los pedidos pendientes por defecto. La búsqueda y el filtro por país ayudan a localizarlos. Usa **Personalizar lote** para calcular un lote específico.
+1. En **Planificar**, elige el escenario o pulsa **Importar pedidos** en la barra flotante de la esquina superior derecha del mapa. El panel de pedidos muestra el próximo límite de entrega y los vehículos disponibles. El lote usa todos los pedidos pendientes por defecto. La búsqueda y el filtro por país ayudan a localizarlos. Usa **Personalizar lote** para calcular un lote específico.
 2. Si quieres cambiar los ajustes, abre **Objetivo y vehículo**. En su ventana puedes ajustar también las **Opciones avanzadas**. Pulsa **Listo** para volver al lote. Después, pulsa **Calcular rutas** y revisa los pedidos cubiertos, los viajes, los camiones y el coste. Selecciona un viaje para ver sus paradas y horas previstas. El cálculo usa la matriz disponible en la base de datos. La línea discontinua del mapa representa la secuencia de paradas de forma esquemática.
-3. Guarda el resultado válido y ábrelo desde **Planes**. El historial muestra la fecha y hora de generación, con los más recientes primero. Busca por número, escenario o método, o filtra por un intervalo de fechas. Pulsa **Ver plan** para abrir sus viajes, reproducirlos y comparar planes del mismo escenario y conjunto de pedidos.
+3. Guarda el resultado válido desde el panel de resultados y ábrelo desde **Planes**. El historial muestra la fecha y hora de generación, con los más recientes primero. Busca por número, escenario o método, o filtra por un intervalo de fechas. Pulsa **Ver plan** para abrir sus viajes, reproducirlos con la línea de tiempo al pie del mapa y comparar planes del mismo escenario y conjunto de pedidos. En pantallas estrechas, los botones al pie del mapa abren y cierran los paneles.
 
 En **Pedidos** puedes importar un Excel con la plantilla o crear un pedido de forma manual. **Datos** incluye los catálogos de clientes, productos y destinos.
 

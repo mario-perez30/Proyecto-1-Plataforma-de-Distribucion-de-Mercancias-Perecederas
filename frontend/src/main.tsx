@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { DataView, ImportDialog } from './views'
 import { SavedView } from './PlansView'
 import { MapView } from './MapView'
-import { Dialog, matches, OrderSearch, Title, TripList } from './components'
+import { Dialog, matches, OrderSearch, Title, TripList, TripStops } from './components'
 import { algorithms, api, countries, euros, numbers, post, when } from './types'
 import type { Draft, Workspace } from './types'
 import './styles.css'
@@ -49,25 +49,23 @@ function App() {
   const navigate = (next: Screen) => { setScreen(next); window.location.hash = next }
   const reload = () => setRefresh(n => n + 1)
   const openPlan = (id: number) => { window.location.hash = `planes/${id}` }
+  const connection = problem ? 'Sin conexión' : loading ? 'Cargando datos' : 'Datos conectados'
   return <div className="app-shell">
     <aside className="rail">
-      <a className="brand-sign" href="#planificar" aria-label="RoutePulse, inicio"><Route size={23}/></a>
+      <a className="rail-brand" href="#planificar" aria-label="RoutePulse, IA DELIVERY SL, inicio" title="RoutePulse · IA DELIVERY SL">
+        <span className="brand-sign"><Route size={23}/></span><strong>RoutePulse</strong>
+      </a>
       <nav aria-label="Navegación principal">
         {screens.map(({id, icon: Icon, title}) =>
           <a key={id} href={'#' + id} title={title} aria-label={title} aria-current={screen === id ? 'page' : undefined}>
             <Icon size={20} strokeWidth={1.7}/><span>{title === 'Planes guardados' ? 'Planes' : title}</span>
           </a>)}
       </nav>
-      <div className="rail-footer" title="IA DELIVERY SL">IA</div>
+      <div className="rail-status" role="status" title={connection}>
+        <i data-state={problem ? 'offline' : loading ? 'loading' : 'online'}/><span>{connection}</span>
+      </div>
     </aside>
     <div className="main-shell min-w-0">
-      <header className="topbar">
-        <div className="brand-text"><strong>RoutePulse</strong><span /> <small>IA DELIVERY SL</small></div>
-        <div className="top-actions">
-          <span className="online"><i className={problem ? 'offline' : ''}/>{problem ? 'Sin conexión' : loading ? 'Cargando datos' : 'Datos conectados'}</span>
-          {workspace && <button className="btn btn-compact" onClick={() => setImporting(true)}><Upload size={15}/> Importar pedidos</button>}
-        </div>
-      </header>
       <main>
         {problem ? <div className="empty-wide" role="alert"><h1>No se pudo cargar el espacio de trabajo</h1><p>{problem}</p>
           <button className="btn btn-primary" onClick={reload}>Volver a intentar</button></div>
@@ -105,6 +103,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
   const [seconds, setSeconds] = useState(15)
   const [extra, setExtra] = useState(1)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [mobilePanel, setMobilePanel] = useState<'orders' | 'result' | null>(null)
   const [draft, setDraft] = useState<Draft>()
   const [tripId, setTripId] = useState<number>()
   const [saved, setSaved] = useState<number>()
@@ -114,11 +113,14 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
 
   const pending = useMemo(() => workspace.orders.filter(o => o.status === 'Pendiente'), [workspace.orders])
   const picked = useMemo(() => custom ? pending.filter(o => selection.has(o.id)) : pending, [pending, custom, selection])
-  const visible = pending.filter(o => (!country || o.country === country) && matches(o, query))
+  const visible = (draft ? picked : pending).filter(o => (!country || o.country === country) && matches(o, query))
   const selectedOrder = picked.find(o => o.id === active)
   const trip = draft?.routes.find(r => r.id === tripId)
   const selectionCountries = new Set(picked.map(o => o.country))
-  const update = () => { setError(''); setDraft(undefined); setTripId(undefined); setSaved(undefined) }
+  const update = () => {
+    setError(''); setDraft(undefined); setTripId(undefined); setSaved(undefined)
+    setMobilePanel(panel => panel === 'result' ? null : panel)
+  }
   useEffect(() => { update() }, [workspace.orders])
 
   const chooseOrder = (id: number) => {
@@ -142,6 +144,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
         orders: custom ? picked.map(o => o.id) : null, algorithm: goal === 'early' ? 'flota' : algorithm, seconds,
         extra: goal === 'early' ? extra : 0}))
       setDraft(result)
+      setMobilePanel('result')
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   async function save() {
@@ -151,102 +154,117 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
     catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
 
-  return <div className="page dispatch">
-    <Title title="Planificador de rutas"
-      description="Elige el lote, calcula las rutas y revisa cómo se reparte cada pedido.">
-      <div className="scenario-select"><span>Escenario</span><select aria-label="Escenario" value={workspace.scenario}
-        disabled={busy || saving || loading} onChange={e => onScenario(Number(e.target.value))}>
-        {workspace.scenarios.map(s => <option key={s.IdEscenario} value={s.IdEscenario}>{s.Nombre}</option>)}
-      </select><ChevronDown size={16}/></div>
-    </Title>
-    <div className="dispatch-grid planner-grid">
-      <section className={draft ? 'dispatch-panel' : 'dispatch-panel orders-panel'} aria-label={draft ? 'Resultado de planificación' : 'Lote de reparto'}>
-        {draft ? <>
-          <div className="panel-header"><div className="panel-kicker"><Activity size={15}/> RESULTADO DEL REPARTO</div>
-            <h2>{draft.valid ? draft.optimal ? 'Objetivo demostrado' : 'Mejor plan encontrado' : 'Revisa el resultado'}</h2>
-            <p>{numbers.format(draft.covered)} de {numbers.format(draft.orders)} pedidos previstos · {draft.road ? 'Distancias por carretera' : 'Distancias estimadas'}</p>
-          </div>
-          <div className="panel-scroll">
-            <div className="outcomes">
-              <Metric icon={Truck} label="Camiones" value={draft.trucks}/>
-              <Metric icon={Route} label="Viajes" value={draft.routes.length}/>
-              <Metric icon={CircleCheck} label="Fuera de plazo" value={draft.checks.late}/>
-              <Metric icon={MapPin} label="Distancia" value={numbers.format(Math.round(draft.km)) + ' km'}/>
-            </div>
-            <div className="pricing"><div><span>Coste de reparto</span><strong>{euros.format(draft.cost)}</strong></div>
-              <div><span>Compra de la flota completa</span><b>{euros.format(draft.investment)}</b></div></div>
-            {!draft.valid && <div className="notice" role="alert">
-              {draft.checks.missing.length > 0 && <p>Pedidos sin ruta: {draft.checks.missing.join(', ')}</p>}
-              {draft.checks.duplicates.length > 0 && <p>Pedidos repetidos: {draft.checks.duplicates.join(', ')}</p>}
-              <p>{draft.checks.overloaded} viajes sobrecargados · {draft.checks.early} cargas anticipadas · {draft.checks.late} entregas tardías</p>
-              {draft.routes.filter(r => r.reason).map(r => <p key={r.id}>Camión {r.truck}, viaje {r.number}: {r.reason}</p>)}
-            </div>}
-            <details className="advanced"><summary>Detalles del cálculo <ChevronDown size={15}/></summary>
-              <p>{draft.guarantee || 'El cálculo muestra la mejor solución encontrada.'}</p>
-              <p>{algorithms[draft.algorithm]} · {draft.seconds.toFixed(1)} s · {numbers.format(Math.round(draft.emissions))} kg CO₂</p>
-              <p>Referencia de externalización: {euros.format(draft.external)}</p>
-            </details>
-            <TripList routes={draft.routes} selected={trip} onSelect={setTripId}/>
-          </div>
-          <div className="panel-footer">
-            {error && <p className="error" role="alert">{error}</p>}
-            {saved ? <button className="btn btn-primary full mobile-cta" onClick={() => onSaved(saved)}>Abrir plan {saved}</button>
-              : <button className="btn btn-primary full mobile-cta" disabled={!draft.valid || saving} onClick={save}>
-                  <ArrowDownToLine size={17}/>{saving ? 'Guardando…' : 'Guardar planificación'}</button>}
-            <button className="btn btn-text full" onClick={update} disabled={saving}>Editar lote</button>
-          </div>
-        </> : <>
-          <div className="panel-header"><div className="panel-kicker"><Box size={15}/> PEDIDOS POR ENTREGAR</div>
-            <h2>Lote de reparto</h2><p>{custom ? 'Selecciona los pedidos que quieres calcular.' : 'Todos los pedidos pendientes están incluidos.'}</p>
-            <div className="batch-summary"><div><strong>{numbers.format(picked.length)}</strong><span> pedidos</span></div>
-              <div><MapPin size={14}/>{selectionCountries.size} {selectionCountries.size === 1 ? 'país' : 'países'}</div></div>
-          </div>
-          <div className="panel-filters">
-            <OrderSearch value={query} change={setQuery}/>
-            <div className="filter-line">
-              <select aria-label="Filtrar por país" value={country} onChange={e => setCountry(e.target.value)}>
-                <option value="">Todos los países</option>{Object.entries(countries).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
-              </select>
-              <button className="text-button" disabled={busy} onClick={() => {
-                if (!custom) setSelection(new Set(pending.map(o => o.id)))
-                setCustom(!custom); update()
-              }}>{custom ? 'Usar todos' : 'Personalizar lote'}</button>
-            </div>
-            {custom && <button className="text-button" disabled={busy} onClick={() => setSelection(new Set())}>Quitar selección</button>}
-          </div>
-          <div className="order-list" aria-label="Pedidos pendientes">
-            {visible.length === 0 && <div className="list-empty">{pending.length ? 'No hay coincidencias.' : 'No hay pedidos pendientes.'}
-              {!pending.length && <button className="text-button" onClick={onImport}>Importar pedidos</button>}</div>}
-            {visible.map(o => <div className={'order-row' + (o.id === active ? ' active' : '')} key={o.id} id={'order-' + o.id}>
-              {custom && <input type="checkbox" checked={selection.has(o.id)} disabled={busy} onChange={() => toggleOrder(o.id)}
-                aria-label={'Incluir pedido ' + o.id}/>}
-              <button className="order-name" onClick={() => chooseOrder(o.id)}>
-                <span><b>{o.city}</b><span className="country">{o.country}</span></span>
-                <small>#{o.id} · {o.customer}</small>
-              </button><div className="order-time"><b>{when(o.deadline)}</b><small>{numbers.format(o.units)} uds</small></div>
-            </div>)}
-          </div>
-          <div className="panel-footer">
-            <button className="settings-trigger" aria-haspopup="dialog" disabled={busy || loading} onClick={() => setSettingsOpen(true)}>
-              <span className="settings-icon"><SlidersHorizontal size={17}/></span>
-              <span><b>Objetivo y vehículo</b><small>{goal === 'early' ? 'Entregar antes' : 'Usar menos camiones'}</small></span>
-              <ChevronRight className="settings-chevron" size={17}/>
-            </button>
-            {error && <p className="error" role="alert">{error}</p>}
-            <button className="btn btn-primary full mobile-cta" disabled={busy || loading || !picked.length || !vehicle} onClick={calculate}>
-              {busy ? <span className="spinner"/> : <Route size={18}/>}
-              {busy ? 'Calculando rutas…' : 'Calcular rutas'}
-            </button>
-          </div>
-        </>}
-      </section>
-      <div className="map-column min-w-0">
-        <MapView orders={picked} depot={workspace.depot} active={draft ? undefined : selectedOrder}
-          trips={draft?.routes} trip={trip} onSelect={chooseOrder} onTrip={setTripId}/>
-        <div className="dispatch-meta"><span><CalendarClock size={15}/> Próximo límite <b>{when(picked.find(o => o.deadline)?.deadline ?? null)}</b></span>
-          <span><Truck size={15}/> <b>{workspace.available}</b> vehículos disponibles</span></div>
+  const calculateButton = <button className="btn btn-primary full" disabled={busy || loading || !picked.length || !vehicle} onClick={calculate}>
+    {busy ? <span className="spinner"/> : <Route size={18}/>} {busy ? 'Calculando rutas…' : 'Calcular rutas'}
+  </button>
+
+  return <div className="map-workbench planner-workbench" data-sheet={mobilePanel ?? undefined}>
+    <MapView orders={draft ? [] : picked} depot={workspace.depot} active={draft ? undefined : selectedOrder}
+      trips={draft?.routes} trip={trip} onSelect={chooseOrder} onTrip={setTripId} workbench/>
+    <div className="workbench-top" data-map-overlay="top">
+      <Title title="Planificador de rutas"/>
+      <div className="workbench-actions" role="group" aria-label="Acciones de planificación">
+        <div className="scenario-select"><span>Escenario</span><select aria-label="Escenario" value={workspace.scenario}
+          disabled={busy || saving || loading} onChange={e => onScenario(Number(e.target.value))}>
+          {workspace.scenarios.map(s => <option key={s.IdEscenario} value={s.IdEscenario}>{s.Nombre}</option>)}
+        </select><ChevronDown size={16}/></div>
+        <button className="btn workbench-import" aria-label="Importar pedidos" title="Importar pedidos" onClick={onImport}>
+          <Upload size={17}/><span>Importar pedidos</span>
+        </button>
       </div>
     </div>
+    {draft && <section id="planner-result" className="dispatch-panel workbench-panel result-float" data-map-overlay="right" aria-label="Resultado de planificación">
+      <div className="panel-header"><div className="panel-kicker"><Activity size={15}/> {trip ? 'TRAYECTO SELECCIONADO' : 'RESULTADO DEL REPARTO'}</div>
+        <h2>{trip ? `Camión ${trip.truck} · viaje ${trip.number}` : draft.valid ? draft.optimal ? 'Objetivo demostrado' : 'Mejor plan encontrado' : 'Revisa el resultado'}</h2>
+        {trip ? <p>{trip.stops.length} paradas · {numbers.format(Math.round(trip.km))} km</p>
+          : <p>{numbers.format(draft.covered)} de {numbers.format(draft.orders)} pedidos previstos · {draft.road ? 'Distancias por carretera' : 'Distancias estimadas'}</p>}
+      </div>
+      <div className="panel-scroll" key={trip?.id ?? 'overview'}>
+        {!trip && <>
+          <div className="outcomes">
+            <Metric icon={Truck} label="Camiones" value={draft.trucks}/>
+            <Metric icon={Route} label="Viajes" value={draft.routes.length}/>
+            <Metric icon={CircleCheck} label="Fuera de plazo" value={draft.checks.late}/>
+            <Metric icon={MapPin} label="Distancia" value={numbers.format(Math.round(draft.km)) + ' km'}/>
+          </div>
+          <div className="pricing"><div><span>Coste de reparto</span><strong>{euros.format(draft.cost)}</strong></div>
+            <div><span>Compra de la flota completa</span><b>{euros.format(draft.investment)}</b></div></div>
+          {!draft.valid && <div className="notice" role="alert">
+            {draft.checks.missing.length > 0 && <p>Pedidos sin ruta: {draft.checks.missing.join(', ')}</p>}
+            {draft.checks.duplicates.length > 0 && <p>Pedidos repetidos: {draft.checks.duplicates.join(', ')}</p>}
+            <p>{draft.checks.overloaded} viajes sobrecargados · {draft.checks.early} cargas anticipadas · {draft.checks.late} entregas tardías</p>
+            {draft.routes.filter(r => r.reason).map(r => <p key={r.id}>Camión {r.truck}, viaje {r.number}: {r.reason}</p>)}
+          </div>}
+          <details className="advanced"><summary>Detalles del cálculo <ChevronDown size={15}/></summary>
+            <p>{draft.guarantee || 'El cálculo muestra la mejor solución encontrada.'}</p>
+            <p>{algorithms[draft.algorithm]} · {draft.seconds.toFixed(1)} s · {numbers.format(Math.round(draft.emissions))} kg CO₂</p>
+            <p>Referencia de externalización: {euros.format(draft.external)}</p>
+          </details>
+        </>}
+        {trip ? <TripStops trip={trip}/> : <TripList routes={draft.routes} onSelect={id => {setTripId(id);setMobilePanel(null)}}/>}
+      </div>
+      <div className="panel-footer">
+        {trip && <button className="btn btn-text full" onClick={() => setTripId(undefined)}>Ver todos los viajes</button>}
+        {error && <p className="error" role="alert">{error}</p>}
+        {saved ? <button className="btn btn-primary full" onClick={() => onSaved(saved)}>Abrir plan {saved}</button>
+          : <button className="btn btn-primary full" disabled={!draft.valid || saving} onClick={save}>
+              <ArrowDownToLine size={17}/>{saving ? 'Guardando…' : 'Guardar planificación'}</button>}
+        <button className="btn btn-text full" onClick={() => {update();setMobilePanel('orders')}} disabled={saving}>Editar lote</button>
+      </div>
+    </section>}
+    <section id="planner-orders" className="dispatch-panel orders-panel workbench-panel orders-float" data-map-overlay="left" aria-label="Lote de reparto">
+      <div className="panel-header"><div className="panel-kicker"><Box size={15}/> PEDIDOS POR ENTREGAR</div>
+        <h2>Lote de reparto</h2><p>{draft ? 'Pedidos incluidos en el cálculo.' : custom ? 'Selecciona los pedidos que quieres calcular.' : 'Todos los pedidos pendientes están incluidos.'}</p>
+        <div className="batch-summary"><div><strong>{numbers.format(picked.length)}</strong><span> pedidos</span></div>
+          <div><MapPin size={14}/>{selectionCountries.size} {selectionCountries.size === 1 ? 'país' : 'países'}</div></div>
+      </div>
+      <dl className="batch-availability">
+        <div><dt><CalendarClock size={14}/> Próximo límite</dt><dd>{when(picked.find(o => o.deadline)?.deadline ?? null)}</dd></div>
+        <div><dt><Truck size={14}/> Vehículos disponibles</dt><dd>{numbers.format(workspace.available)}</dd></div>
+      </dl>
+      <div className="panel-filters">
+        <OrderSearch value={query} change={setQuery}/>
+        <div className="filter-line">
+          <select aria-label="Filtrar por país" value={country} onChange={e => setCountry(e.target.value)}>
+            <option value="">Todos los países</option>{Object.entries(countries).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
+          </select>
+          {!draft && <button className="text-button" disabled={busy} onClick={() => {
+            if (!custom) setSelection(new Set(pending.map(o => o.id)))
+            setCustom(!custom); update()
+          }}>{custom ? 'Usar todos' : 'Personalizar lote'}</button>}
+        </div>
+        {custom && !draft && <button className="text-button" disabled={busy} onClick={() => setSelection(new Set())}>Quitar selección</button>}
+      </div>
+      <div className="order-list" aria-label="Pedidos pendientes">
+        {visible.length === 0 && <div className="list-empty">{pending.length ? 'No hay coincidencias.' : 'No hay pedidos pendientes.'}
+          {!pending.length && <button className="text-button" onClick={onImport}>Importar pedidos</button>}</div>}
+        {visible.map(o => <div className={'order-row' + (o.id === active ? ' active' : '')} key={o.id} id={'order-' + o.id}>
+          {custom && !draft && <input type="checkbox" checked={selection.has(o.id)} disabled={busy} onChange={() => toggleOrder(o.id)}
+            aria-label={'Incluir pedido ' + o.id}/>}
+          <button className="order-name" disabled={!!draft} onClick={() => chooseOrder(o.id)}>
+            <span><b>{o.city}</b><span className="country">{o.country}</span></span>
+            <small>#{o.id} · {o.customer}</small>
+          </button><div className="order-time"><b>{when(o.deadline)}</b><small>{numbers.format(o.units)} uds</small></div>
+        </div>)}
+      </div>
+      {!draft && <div className="panel-footer">
+        <button className="settings-trigger" aria-haspopup="dialog" disabled={busy || loading} onClick={() => setSettingsOpen(true)}>
+          <span className="settings-icon"><SlidersHorizontal size={17}/></span>
+          <span><b>Objetivo y vehículo</b><small>{goal === 'early' ? 'Entregar antes' : 'Usar menos camiones'}</small></span>
+          <ChevronRight className="settings-chevron" size={17}/>
+        </button>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="workbench-desktop-action">{calculateButton}</div>
+      </div>}
+    </section>
+    <div className="workbench-dock" data-map-overlay="bottom">
+      <button className="btn" aria-controls="planner-orders" aria-expanded={mobilePanel === 'orders'} onClick={() => setMobilePanel(mobilePanel === 'orders' ? null : 'orders')}>
+        <Box size={17}/> {numbers.format(picked.length)} pedidos
+      </button>
+      {draft ? <button className="btn btn-primary" aria-controls="planner-result" aria-expanded={mobilePanel === 'result'}
+        onClick={() => setMobilePanel(mobilePanel === 'result' ? null : 'result')}><Activity size={17}/> Resultado</button> : calculateButton}
+    </div>
+    {!draft && error && <p className="error workbench-mobile-error" role="alert">{error}</p>}
     {settingsOpen && <Dialog title="Objetivo y vehículo" className="settings-dialog" close={() => setSettingsOpen(false)}>
       <div className="settings-fields">
         <label className="form-field">Objetivo<select value={goal} onChange={e => setGoal(e.target.value)}>

@@ -1,4 +1,4 @@
-import { Crosshair, Layers3, Minus, Plus } from 'lucide-react'
+import { Crosshair, Minus, Plus } from 'lucide-react'
 import L from 'leaflet'
 import { useEffect, useRef } from 'react'
 import type { Order, Point, Stop, Trip } from './types'
@@ -7,15 +7,35 @@ import 'leaflet/dist/leaflet.css'
 
 const palette = ['#087f71', '#5266bd', '#ae6931', '#8661a8', '#277c99']
 const countryColor: Record<string, string> = { ES: '#188c76', PT: '#6271b8', AD: '#ba7840' }
+const nightRoutes = ['#ffbe74', '#73e1dc', '#d2adff', '#fc9d9a', '#8ebcff']
+const nightCountries: Record<string, string> = { ES: '#6ed8bc', PT: '#a8b8ff', AD: '#ffbd79' }
 const iberia: L.LatLngBoundsExpression = [[35.7, -9.9], [44.2, 4.3]]
 const point = (p: Point): L.LatLngTuple => [p.lat, p.lon]
 
 type Props = {
   orders: Order[]; depot?: Point; active?: Order; trips?: Trip[]; trip?: Trip
-  onSelect: (id: number) => void; onTrip?: (id: number | undefined) => void; playback?: L.LatLngTuple | null
+  onSelect: (id: number) => void; onTrip?: (id: number | undefined) => void; playback?: L.LatLngTuple | null; workbench?: boolean
 }
 
-export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, playback}: Props) {
+function mapInsets(surface: HTMLDivElement, workbench: boolean): [L.PointTuple, L.PointTuple] {
+  if (!workbench) return [[28, 38], [28, 38]]
+  const bounds = surface.getBoundingClientRect()
+  let left = 28, right = 42, top = 40, bottom = 40
+  const frame = surface.closest('.map-workbench')
+  for (const pane of frame?.querySelectorAll<HTMLElement>('[data-map-overlay]') ?? []) {
+    if (!pane.getClientRects().length) continue
+    const area = pane.getBoundingClientRect()
+    switch (pane.dataset.mapOverlay) {
+      case 'top': top = Math.max(top, area.bottom - bounds.top + 16); break
+      case 'bottom': bottom = Math.max(bottom, bounds.bottom - area.top + 12); break
+      case 'left': if (area.width < bounds.width / 2) left = Math.max(left, area.right - bounds.left + 20); break
+      case 'right': if (area.width < bounds.width / 2) right = Math.max(right, bounds.right - area.left + 86); break
+    }
+  }
+  return [[left, top], [right, bottom]]
+}
+
+export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, playback, workbench = false}: Props) {
   const target = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map>(null)
   const routes = useRef<L.LayerGroup>(null)
@@ -23,6 +43,21 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
   const vehicle = useRef<L.CircleMarker | null>(null)
   const callbacks = useRef({ onSelect, onTrip })
   callbacks.current = { onSelect, onTrip }
+  const recolor = workbench ? nightCountries : countryColor
+  const focus = useRef<(overview?: boolean) => void>(() => {})
+  focus.current = (overview = false) => {
+    const view = map.current
+    if (!view || !target.current?.clientWidth || !target.current.clientHeight) return
+    const [paddingTopLeft, paddingBottomRight] = mapInsets(target.current, workbench)
+    if (active && !overview) {
+      const zoom = Math.max(view.getZoom(), 6)
+      const offset = L.point(paddingTopLeft).subtract(L.point(paddingBottomRight)).divideBy(2)
+      view.setView(view.unproject(view.project(point(active), zoom).subtract(offset), zoom), zoom, {animate: false})
+      return
+    }
+    const bounds = trip?.stops.length && depot && !overview ? L.latLngBounds([point(depot), ...trip.stops.map(point)]) : iberia
+    view.fitBounds(bounds, {paddingTopLeft, paddingBottomRight, maxZoom:9, animate:false})
+  }
 
   useEffect(() => {
     if (!target.current) return
@@ -35,7 +70,7 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
     routes.current = L.layerGroup().addTo(view)
     markers.current = L.layerGroup().addTo(view)
     view.fitBounds(iberia, {padding: [28, 38], animate: false})
-    const observer = new ResizeObserver(() => view.invalidateSize({pan: false}))
+    const observer = new ResizeObserver(() => { view.invalidateSize({pan: false}); focus.current() })
     observer.observe(target.current)
     return () => { observer.disconnect(); view.remove(); map.current = null }
   }, [])
@@ -76,11 +111,11 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
       const chosen = active?.destination === stop.destination
       const tooltip = document.createElement('div')
       tooltip.textContent = stop.city + ' · ' + entries.length + (entries.length === 1 ? ' pedido' : ' pedidos')
-      L.circleMarker(point(stop), {radius: chosen ? 10 : entries.length > 1 ? 6 : 4.5, color: '#fff',
-        weight: chosen ? 3 : 1.4, fillColor: countryColor[stop.country] ?? '#168a78', fillOpacity: 0.95})
+      L.circleMarker(point(stop), {radius: chosen ? 10 : entries.length > 1 ? 6 : 4.5, color: workbench && !chosen ? '#152b42' : '#fff',
+        weight: chosen ? 2 : 1.25, fillColor: recolor[stop.country] ?? recolor.ES, fillOpacity: 0.95})
         .bindTooltip(tooltip, {direction: 'top'}).on('click', () => callbacks.current.onSelect(stop.id)).addTo(layer)
     }
-  }, [orders, depot, active, trip])
+  }, [orders, depot, active, trip, workbench, recolor])
 
   useEffect(() => {
     routes.current?.clearLayers()
@@ -90,18 +125,19 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
       if (trip && trip.id !== route.id) continue
       const geometry = [point(depot), ...route.stops.map(point), point(depot)]
       const selected = trip?.id === route.id
-      L.polyline(geometry, {color: palette[i % palette.length], weight: selected ? 4 : 2,
+      const colors = workbench ? nightRoutes : palette
+      const color = colors[i % colors.length]
+      if (workbench && selected) L.polyline(geometry, {color, weight: 9, opacity: .2, interactive: false}).addTo(layer)
+      L.polyline(geometry, {color, weight: selected ? 4 : 2,
         opacity: 0.85, dashArray: '6 5'})
         .on('click', () => callbacks.current.onTrip?.(route.id)).addTo(layer)
     }
-    if (trip?.stops.length) map.current?.fitBounds([point(depot), ...trip.stops.map(point)],
-      {paddingTopLeft: [44, 80], paddingBottomRight: [85, 52], maxZoom: 9, animate: false})
-    else map.current?.fitBounds(iberia, {padding: [28, 38], animate: false})
-  }, [depot, trips, trip])
+  }, [depot, trips, trip, workbench])
 
+  const playbackVisible = Boolean(playback)
   useEffect(() => {
-    if (active) map.current?.setView(point(active), Math.max(map.current.getZoom(), 6), {animate: false})
-  }, [active])
+    focus.current()
+  }, [active, depot, trips, trip, playbackVisible])
 
   useEffect(() => {
     const view = map.current
@@ -112,7 +148,7 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
     } else if (vehicle.current) {
       vehicle.current.setLatLng(playback)
     } else {
-      vehicle.current = L.circleMarker(playback, {radius: 9, color: '#fff', weight: 3, fillColor: '#112c30', fillOpacity: 1}).addTo(view)
+      vehicle.current = L.circleMarker(playback, {radius: 9, color: '#fff', weight: 3, fillColor: '#e8a75d', fillOpacity: 1}).addTo(view)
     }
   }, [playback])
 
@@ -123,20 +159,16 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
   }
   return <section className="map-panel" aria-label="Mapa de distribución">
     <div className="map-surface" ref={target} />
-    <div className="map-heading"><span className="map-icon"><Layers3 size={17} /></span><div>
-      <strong>{trip ? 'Trayecto seleccionado' : trips?.length ? 'Rutas del plan' : 'Red de distribución'}</strong>
-      <small>{trip ? 'Camión ' + trip.truck + ' · viaje ' + trip.number : 'Desde el almacén central de Mataró'}</small>
-    </div></div>
     <div className="map-tools">
       <button title="Acercar" aria-label="Acercar" onClick={() => map.current?.zoomIn()}><Plus size={19}/></button>
       <button title="Alejar" aria-label="Alejar" onClick={() => map.current?.zoomOut()}><Minus size={19}/></button>
       <button title={trip ? 'Ver todas las rutas' : 'Ver área de reparto'} aria-label={trip ? 'Ver todas las rutas' : 'Ver área de reparto'}
-        onClick={() => { if (trip) onTrip?.(undefined); else map.current?.fitBounds(iberia, {padding:[28,38]}) }}><Crosshair size={17}/></button>
+        onClick={() => { if (trip) onTrip?.(undefined); else focus.current(true) }}><Crosshair size={17}/></button>
     </div>
     <div className="map-legend">
       {trips?.length ? <span><i className="dash"/> Trazado esquemático entre paradas</span>
         : Object.entries(countries).filter(([id]) => shown.has(id)).map(([id, name]) =>
-          <span key={id}><i style={{background: countryColor[id]}}/>{name} <b>{numbers.format(shown.get(id)?.size ?? 0)}</b></span>)}
+          <span key={id}><i style={{background: recolor[id]}}/>{name} <b>{numbers.format(shown.get(id)?.size ?? 0)}</b></span>)}
     </div>
   </section>
 }

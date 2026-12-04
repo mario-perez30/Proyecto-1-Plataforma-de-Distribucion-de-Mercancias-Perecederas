@@ -1,6 +1,6 @@
-import { ArrowLeft, ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Search, X } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Route, Search, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Title, TripList } from './components'
+import { Title, TripList, TripStops } from './components'
 import { MapView } from './MapView'
 import { algorithms, api, euros, numbers, when } from './types'
 import type { Order, Playback, Point, Saved, Trip, Workspace } from './types'
@@ -151,6 +151,7 @@ function PlanDetails({depot, current, scenario, cohort}: {depot: Point; current:
   const [time, setTime] = useState(0)
   const [error, setError] = useState('')
   const [simulating, setSimulating] = useState(false)
+  const [mobileOpen, setMobileOpen] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     api<{routes: Trip[]}>('/plans/' + current.id,{signal:controller.signal}).then(r => setRoutes(r.routes))
@@ -164,30 +165,45 @@ function PlanDetails({depot, current, scenario, cohort}: {depot: Point; current:
     setSimulating(true); setError('')
     try {
       const data = await api<Playback>(`/plans/${current.id}/trips/${trip.id}/playback`)
-      setPlayback(data); setTime(data.inicio)
+      setPlayback(data); setTime(data.inicio); setMobileOpen(false)
     } catch (e) {setError((e as Error).message)} finally {setSimulating(false)}
   }
   function choose(id: number | undefined) { if (!simulating) {setSelected(id);setPlayback(undefined)} }
 
   const generated = new Date(current.date)
-  return <div className="page dispatch">
-    <Title title={`Plan ${current.id}`} description={`Generado el ${dateLabel.format(generated)} a las ${timeLabel.format(generated)} · ${method(current)}`}>
-      <BackToPlans/>
-    </Title>
-    {error && <div className="error" role="alert">{error}</div>}
-    <div className="dispatch-grid">
-      <section className="dispatch-panel">
+  return <>
+    <div className="map-workbench saved-workbench" data-sheet={mobileOpen ? 'result' : undefined}>
+      <MapView orders={noOrders} depot={depot} trips={routes} trip={trip} onSelect={() => {}} onTrip={choose}
+        playback={vehiclePosition(playback, time)} workbench/>
+      <div className="workbench-top" data-map-overlay="top">
+        <Title title={`Plan ${current.id}`} description={`Generado el ${dateLabel.format(generated)} a las ${timeLabel.format(generated)} · ${method(current)}`}/>
+        <div className="workbench-actions" role="group" aria-label="Acciones del plan"><BackToPlans/></div>
+      </div>
+      <section id="saved-trips" className="dispatch-panel workbench-panel result-float" data-map-overlay="right" aria-label="Viajes del plan">
         <div className="panel-header"><div className="panel-kicker">{scenario}</div>
-          <h2>Resumen del reparto</h2><p>{current.orders} pedidos · {current.trips} viajes · {euros.format(current.cost)}</p></div>
-        <div className="panel-scroll">{routes ? <TripList routes={routes} selected={trip} onSelect={choose}/>
-          : !error && <p className="list-empty" role="status">Cargando viajes…</p>}</div>
-        {playback ? <PlaybackControl key={trip?.id} data={playback} time={time} change={setTime}/>
-          : <div className="panel-footer"><button className="btn btn-primary full" disabled={!trip || simulating}
-            onClick={simulate}><Play size={16}/>{simulating ? 'Preparando viaje…' : 'Simular viaje'}</button></div>}
+          <h2>{trip ? `Camión ${trip.truck} · viaje ${trip.number}` : 'Resumen del reparto'}</h2>
+          <p>{trip ? `${trip.stops.length} paradas · ${numbers.format(Math.round(trip.km))} km` : `${current.orders} pedidos · ${current.trips} viajes · ${euros.format(current.cost)}`}</p></div>
+        <div className="panel-scroll" key={trip?.id ?? 'overview'}>{routes ? trip ? <TripStops trip={trip}/> : <TripList routes={routes} onSelect={choose}/>
+          : !error && <p className="list-empty" role="status">Cargando viajes…</p>}
+          {error && <div className="error" role="alert">{error}</div>}
+        </div>
+        {(!playback || trip) && <div className="panel-footer">
+          {!playback && <button className="btn btn-primary full" disabled={!trip || simulating}
+            onClick={simulate}><Play size={16}/>{simulating ? 'Preparando viaje…' : 'Simular viaje'}</button>}
+          {trip && <button className="btn btn-text full" disabled={simulating} onClick={() => choose(undefined)}>Ver todos los viajes</button>}
+        </div>}
       </section>
-      <MapView orders={noOrders} depot={depot} trips={routes} trip={trip} onSelect={() => {}} onTrip={choose} playback={vehiclePosition(playback, time)}/>
+      {playback && <div className="workbench-playback" data-map-overlay="bottom">
+        <PlaybackControl key={trip?.id} data={playback} time={time} change={setTime}/>
+      </div>}
+      <div className="workbench-dock" data-map-overlay="bottom">
+        <button className="btn" aria-controls="saved-trips" aria-expanded={mobileOpen} onClick={() => setMobileOpen(!mobileOpen)}>
+          <Route size={17}/> {current.trips} viajes
+        </button>
+        <button className="btn" onClick={() => document.getElementById('comparar-lote')?.scrollIntoView()}>Comparar</button>
+      </div>
     </div>
-    <section className="content-card mt-4">
+    <div className="page" id="comparar-lote"><section className="content-card">
       <h2 className="mb-3">Comparar este lote · {current.orders} pedidos</h2>
       <div className="table-wrap"><table>
         <thead><tr>{['Plan','Generado','Método','Camiones','Viajes','Coste','Ocupación','CO₂','Fuera de plazo'].map(h => <th key={h}>{h}</th>)}</tr></thead>
@@ -197,8 +213,8 @@ function PlanDetails({depot, current, scenario, cohort}: {depot: Point; current:
           <td>{method(p)}</td><td>{p.trucks}</td><td>{p.trips}</td><td>{euros.format(p.cost)}</td>
           <td>{p.utilization}%</td><td>{numbers.format(Math.round(p.emissions))} kg</td><td>{p.late ?? '—'}</td></tr>)}</tbody>
       </table></div>
-    </section>
-  </div>
+    </section></div>
+  </>
 }
 
 function vehiclePosition(playback: Playback | undefined, time: number): [number,number] | null {

@@ -34,20 +34,23 @@ export const matches = (order: Order, search: string) =>
   (order.id + ' ' + order.city + ' ' + order.customer + ' ' + (countries[order.country] ?? order.country))
     .toLowerCase().includes(search.trim().toLowerCase())
 
-export function TripList({routes, selected, onSelect}: {routes: Trip[]; selected?: Trip; onSelect: (id: number) => void}) {
+export function TripList({routes, onSelect}: {routes: Trip[]; onSelect: (id: number) => void}) {
   return <div className="trip-list">
     <h3>Viajes</h3>
     {routes.map(r => <div key={r.id}>
-      <button className={'trip-row' + (selected?.id === r.id ? ' active' : '')} aria-expanded={selected?.id === r.id} onClick={() => onSelect(r.id)}>
+      <button className="trip-row" onClick={() => onSelect(r.id)}>
         <span className="trip-icon"><Truck size={16}/></span><span><b>Camión {r.truck} · viaje {r.number}</b>
           <small>{r.stops.length} paradas · {numbers.format(Math.round(r.km))} km</small></span><ChevronRight size={16}/>
       </button>
-      {selected?.id === r.id && <ol className="stops">{r.stops.map((s, i) => <li key={i}>
-        <span className="stop-index">{i + 1}</span><div><b>{s.city}</b><small>Pedido #{s.order}</small></div>
-        <div><b>{when(s.arrival)}</b><small>Límite {when(s.deadline)}</small></div>
-      </li>)}
-        <li className="timing"><Clock3 size={15}/> <span>Salida {when(r.departure)} · Regreso {when(r.return)}</span></li>
-      </ol>}
     </div>)}
   </div>
+}
+
+export function TripStops({trip}: {trip: Trip}) {
+  return <ol className="stops" aria-label="Paradas del viaje">{trip.stops.map((stop, i) => <li key={i}>
+    <span className="stop-index">{i + 1}</span><div><b>{stop.city}</b><small>Pedido #{stop.order}</small></div>
+    <div><b>{when(stop.arrival)}</b><small>Límite {when(stop.deadline)}</small></div>
+  </li>)}
+    <li className="timing"><Clock3 size={15}/> <span>Salida {when(trip.departure)} · Regreso {when(trip.return)}</span></li>
+  </ol>
 }
