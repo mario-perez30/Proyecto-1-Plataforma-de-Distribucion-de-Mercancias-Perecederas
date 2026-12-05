@@ -2,21 +2,24 @@
 
 from collections import Counter
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
+from json import loads
 from pathlib import Path
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
 
-from flask import Flask, abort, request, send_from_directory
+from flask import Flask, abort, request, send_file, send_from_directory
 from flask.json.provider import DefaultJSONProvider
 from pymysql import MySQLError
 from werkzeug.exceptions import HTTPException
 
-from optimizador.datos import cargar_escenario, conectar, listar_escenarios, listar_tipos_vehiculo
+from optimizador.carreteras import completar_matriz
+from optimizador.datos import cargar_carretera, cargar_escenario, conectar, listar_escenarios, listar_tipos_vehiculo
+from optimizador.importacion_catalogos import guardar_catalogos, leer_catalogos, plantilla_catalogos
 from optimizador.importacion_pedidos import importar_pedidos, leer_plantilla, validar_catalogo
 from optimizador.modelo import Escenario, Solucion
 from optimizador.pedidos import crear_pedido
@@ -93,7 +96,11 @@ def workspace():
         tipos = listar_tipos_vehiculo(cur)
         identificador = request.args.get("scenario", type=int)
         if identificador is None and escenarios:
-            identificador = escenarios[0]["IdEscenario"]
+            principal = next((e for e in escenarios if e["Tipo"] == "Real"), escenarios[0])
+            identificador = principal["IdEscenario"]
+        cur.execute("SELECT EXISTS(SELECT 1 FROM Clientes) AS clients, EXISTS(SELECT 1 FROM Destinos) AS destinations, "
+                    "EXISTS(SELECT 1 FROM Productos) AS products")
+        catalogos = cur.fetchone()
         cur.execute("SELECT Latitud AS lat, Longitud AS lon, Ciudad AS city FROM Almacenes WHERE EsPrincipal=1")
         almacen = cur.fetchone()
         cur.execute("SELECT COUNT(*) AS available FROM Vehiculos WHERE Estado='Disponible'")
@@ -107,7 +114,29 @@ def workspace():
             "WHERE p.IdEscenario=%s ORDER BY p.FechaLimiteEntrega IS NULL, p.FechaLimiteEntrega, p.IdPedido", (identificador,))
         pedidos = list(cur.fetchall())
     return {"scenario": identificador, "scenarios": escenarios, "vehicles": tipos, "depot": almacen,
-            "orders": pedidos, "available": disponibles}
+            "orders": pedidos, "available": disponibles, "catalogs": catalogos}
+
+
+@app.post("/api/scenarios")
+def nuevo_escenario():
+    datos = request.get_json()
+    if not isinstance(datos, dict):
+        raise ValueError("Indica el nombre y el uso del escenario.")
+    nombre = datos.get("name")
+    tipo = datos.get("type")
+    if not isinstance(nombre, str) or not 1 <= len(nombre.strip()) <= 150:
+        raise ValueError("Escribe un nombre de hasta 150 caracteres.")
+    if tipo not in ("Real", "Simulacion"):
+        raise ValueError("Elige operación o simulación.")
+    nombre = nombre.strip()
+    with closing(conectar()) as conn, conn.cursor() as cur:
+        cur.execute("SELECT IdEscenario FROM Escenarios WHERE Nombre = %s FOR UPDATE", (nombre,))
+        if cur.fetchone():
+            abort(409, "Ya existe un escenario con ese nombre.")
+        cur.execute("INSERT INTO Escenarios (Nombre, Tipo) VALUES (%s, %s)", (nombre, tipo))
+        identificador = cur.lastrowid
+        conn.commit()
+    return {"id": identificador, "name": nombre, "type": tipo}, 201
 
 
 @app.post("/api/calculate")
@@ -131,10 +160,19 @@ def calcular():
         raise ValueError("La selección de pedidos debe ser una lista.")
     with closing(conectar()) as conn:
         esc = cargar_escenario(conn, escenario, tipo, ids_pedidos=tuple(map(entero, ids)) if ids is not None else None)
+        if esc.pedidos and esc.carretera is None:
+            puntos = {0: (esc.almacen.lat, esc.almacen.lon)}
+            puntos.update({p.id_destino: (p.lat, p.lon) for p in esc.pedidos})
+            completar_matriz(conn, puntos)
+            with conn.cursor() as cur:
+                esc = replace(esc, carretera=cargar_carretera(cur, set(puntos)))
     if not esc.pedidos:
         raise ValueError("No hay pedidos pendientes en el lote.")
     sol = planificar(esc, algoritmo, segundos=segundos, camiones_extra=extra,
                      refinar_coste=refinar_coste, refinar_llegadas=refinar_llegadas)
+    sol.parametros_algoritmo["objetivo"] = (
+        "arrival" if refinar_llegadas else "cost" if refinar_coste else "early" if extra else "few"
+    )
     entregas = Counter(p.pedido.id for v in sol.viajes for p in v.paradas)
     esperados = {p.id for p in esc.pedidos}
     carga = timedelta(hours=esc.params.carga_h)
@@ -195,24 +233,49 @@ def guardar():
 
 @app.get("/api/plans")
 def planes():
-    planes_guardados = filas(
-        "SELECT IdPlanificacion AS id, IdEscenario AS scenario, Algoritmo AS algorithm, TipoVehiculo AS vehicle, "
-        "NumCamiones AS trucks, NumRutas AS trips, KmTotales AS km, CosteTotal AS cost, KgCO2 AS emissions, "
-        "OcupacionMediaPct AS utilization, FechaEjecucion AS date FROM vw_ResumenPlanificacion "
-        "WHERE NumRutas > 0 ORDER BY IdPlanificacion DESC")
-    pedidos = filas(
-        "SELECT r.IdPlanificacion AS plan, p.IdPedido AS pedido, MAX(p.LlegadaPrevista > o.FechaLimiteEntrega) AS late "
-        "FROM Rutas r JOIN ParadasRuta p USING(IdRuta) JOIN Pedidos o ON o.IdPedido=p.IdPedido "
-        "GROUP BY r.IdPlanificacion,p.IdPedido ORDER BY r.IdPlanificacion,p.IdPedido")
+    with closing(conectar()) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT v.IdPlanificacion AS id, v.IdEscenario AS scenario, v.Algoritmo AS algorithm, "
+            "v.TipoVehiculo AS vehicle, v.NumCamiones AS trucks, v.NumRutas AS trips, v.KmTotales AS km, "
+            "v.CosteTotal AS cost, v.KgCO2 AS emissions, v.OcupacionMediaPct AS utilization, "
+            "v.FechaEjecucion AS date, p.ParametrosAlgoritmo AS params FROM vw_ResumenPlanificacion v "
+            "JOIN Planificaciones p USING(IdPlanificacion) WHERE v.NumRutas > 0 ORDER BY v.IdPlanificacion DESC")
+        planes_guardados = cur.fetchall()
+        cur.execute(
+            "SELECT r.IdPlanificacion AS plan, p.IdPedido AS pedido, MAX(p.LlegadaPrevista > o.FechaLimiteEntrega) AS late, "
+            "MIN(TIMESTAMPDIFF(MICROSECOND, o.FechaListoEnvio, p.LlegadaPrevista)) / 3600000000 AS delivery_hours "
+            "FROM Rutas r JOIN ParadasRuta p USING(IdRuta) JOIN Pedidos o ON o.IdPedido=p.IdPedido "
+            "GROUP BY r.IdPlanificacion,p.IdPedido ORDER BY r.IdPlanificacion,p.IdPedido")
+        pedidos = cur.fetchall()
     lotes = {}
     for p in pedidos:
         lotes.setdefault(p["plan"], []).append(p)
     for plan in planes_guardados:
         lote = lotes.get(plan["id"], [])
+        parametros = loads(plan.pop("params") or "null")
+        parametros = parametros if isinstance(parametros, dict) else {}
         plan["orders"] = len(lote)
         plan["cohort"] = sha256(",".join(str(p["pedido"]) for p in lote).encode()).hexdigest()
         plan["late"] = sum(p["late"] for p in lote) if all(p["late"] is not None for p in lote) else None
+        plan["goal"] = objetivo_guardado(parametros, plan["algorithm"])
+        media = parametros.get("entrega_media_h")
+        if media is None and lote and all(p["delivery_hours"] is not None for p in lote):
+            media = sum(p["delivery_hours"] for p in lote) / len(lote)
+        plan["deliveryMeanHours"] = media
     return {"plans": planes_guardados}
+
+
+def objetivo_guardado(parametros: dict, algoritmo: str) -> str | None:
+    objetivo = parametros.get("objetivo")
+    if objetivo in ("few", "arrival", "early", "cost"):
+        return objetivo
+    if parametros.get("refinar_llegadas"):
+        return "arrival"
+    if parametros.get("refinar_coste"):
+        return "cost"
+    if parametros.get("camiones_extra"):
+        return "early"
+    return "few" if algoritmo == "flota" else None
 
 
 @app.get("/api/plans/<int:identificador>")
@@ -291,6 +354,25 @@ def plantilla():
     return send_from_directory(RAIZ / "interfaz", "plantilla_pedidos.xlsx", as_attachment=True)
 
 
+@app.get("/api/catalog/template")
+def descargar_plantilla_catalogos():
+    return send_file(plantilla_catalogos(), download_name="plantilla_catalogos.xlsx", as_attachment=True)
+
+
+@app.post("/api/catalog/import")
+def importar_catalogos():
+    archivo = request.files.get("file")
+    if archivo is None:
+        abort(400, "Selecciona la plantilla de catálogos completada.")
+    registros, errores = leer_catalogos(archivo.read())
+    confirmar = request.form.get("confirm") == "true"
+    if not errores:
+        with closing(conectar()) as conn:
+            errores = guardar_catalogos(conn, registros, confirmar)
+    return {"errors": [{"sheet": e.hoja, "row": e.fila, "field": e.campo, "message": e.mensaje} for e in errores],
+            "counts": {hoja: len(items) for hoja, items in registros.items()}, "saved": confirmar and not errores}
+
+
 @app.post("/api/orders/import")
 def importar():
     escenario = entero(request.form.get("scenario", type=int))
@@ -322,15 +404,44 @@ def nuevo_pedido():
 @app.get("/api/catalog/<string:tipo>")
 def catalogo(tipo):
     consultas = {
-        "clients": "SELECT IdCliente AS id, Nombre AS name, CIF AS detail FROM Clientes WHERE Nombre LIKE %s OR CAST(IdCliente AS CHAR) = %s",
-        "destinations": "SELECT IdDestino AS id, Ciudad AS name, IdPais AS detail FROM Destinos WHERE Ciudad LIKE %s OR CAST(IdDestino AS CHAR) = %s",
-        "products": "SELECT IdProducto AS id, Nombre AS name, CONCAT(CaducidadDias,' días de caducidad') AS detail "
-                    "FROM Productos WHERE Nombre LIKE %s OR CAST(IdProducto AS CHAR) = %s",
+        "clients": ("IdCliente AS id, Nombre AS name, CIF AS detail", "Clientes", "IdCliente", "Nombre LIKE %s"),
+        "destinations": ("IdDestino AS id, Ciudad AS name, Pais AS detail", "Destinos", "IdDestino",
+                         "Ciudad LIKE %s OR Pais LIKE %s OR IdPais = %s"),
+        "products": ("IdProducto AS id, Nombre AS name, CaducidadDias AS detail", "Productos", "IdProducto", "Nombre LIKE %s"),
     }
     if tipo not in consultas:
         abort(404)
     consulta = request.args.get("q", "").strip()
-    return {"items": filas(consultas[tipo] + " ORDER BY name,id LIMIT 60", (f"%{consulta}%", consulta))}
+    patron = f"%{consulta}%"
+    args = (patron, patron, consulta.upper()) if tipo == "destinations" else (patron,)
+    columnas, tabla, identificador, filtro = consultas[tipo]
+    if consulta.isascii() and consulta.isdecimal():
+        filtro = f"CAST({identificador} AS CHAR) = %s"
+        args = (consulta.lstrip("0") or "0",)
+    origen = f" FROM {tabla} WHERE {filtro}"
+    pagina = max(1, request.args.get("page", default=1, type=int))
+    tamano = 20
+    with closing(conectar()) as conn, conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS n" + origen, args)
+        total = cur.fetchone()["n"]
+        pagina = min(pagina, max(1, (total + tamano - 1) // tamano))
+        cur.execute("SELECT " + columnas + origen + " ORDER BY name,id LIMIT %s OFFSET %s",
+                    (*args, tamano, (pagina - 1) * tamano))
+        items = cur.fetchall()
+    return {"items": items, "total": total, "page": pagina, "pageSize": tamano}
+
+
+@app.get("/api/orders/<int:identificador>/lines")
+def lineas_pedido(identificador):
+    escenario = entero(request.args.get("scenario", type=int))
+    with closing(conectar()) as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM Pedidos WHERE IdPedido = %s AND IdEscenario = %s", (identificador, escenario))
+        if cur.fetchone() is None:
+            abort(404, "No se encontró el pedido en este escenario.")
+        cur.execute("SELECT l.NumeroLinea AS number, l.IdProducto AS product, p.Nombre AS name, l.Cantidad AS quantity "
+                    "FROM LineasPedido l JOIN Productos p USING(IdProducto) WHERE l.IdPedido = %s ORDER BY l.NumeroLinea",
+                    (identificador,))
+        return {"lines": cur.fetchall()}
 
 
 @app.get("/")

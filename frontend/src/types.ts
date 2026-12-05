@@ -5,10 +5,12 @@ export type Order = Point & {
   expiry: string | null; production: string | null; lines: number; amount: number
 }
 export type Workspace = {
-  scenario: number; depot: Point & { city: string }; orders: Order[]; available: number
-  scenarios: { IdEscenario: number; Nombre: string }[]
+  scenario: number | null; depot: Point & { city: string }; orders: Order[]; available: number
+  scenarios: { IdEscenario: number; Nombre: string; Tipo: string }[]
+  catalogs: {clients: number; products: number; destinations: number}
   vehicles: { IdTipoVehiculo: number; TipoVehiculo: string; CapacidadUnidades: number }[]
 }
+export const catalogsReady = (workspace: Workspace) => Object.values(workspace.catalogs).every(Boolean)
 export type Stop = Point & { order: number; city: string; arrival: string; deadline: string | null }
 export type Trip = {
   id: number; truck: number; number: number; km: number; units: number; cost: number
@@ -23,8 +25,10 @@ export type Draft = {
 export type Saved = {
   id: number; scenario: number; vehicle: string; algorithm: string; trucks: number; trips: number
   km: number; cost: number; emissions: number; utilization: number; orders: number
-  date: string; cohort: string; late: number | null
+  date: string; cohort: string; late: number | null; goal: PlanGoal | 'cost' | null; deliveryMeanHours: number | null
 }
+export const planGoals = {few: 'Usar menos camiones', arrival: 'Menos camiones y entregas más tempranas', early: 'Entregar antes'} as const
+export type PlanGoal = keyof typeof planGoals
 export type Playback = {
   inicio: number; fin: number; conductor: string; matricula: string; unidades: number; carretera: boolean; carretera_completa: boolean
   puntos: [number, number][]
@@ -44,6 +48,8 @@ export function post(data: unknown): RequestInit {
   return {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)}
 }
 export const numbers = new Intl.NumberFormat('es-ES')
+const decimalHours = new Intl.NumberFormat('es-ES', {maximumFractionDigits: 1})
+export const formatHours = (hours: number) => `${decimalHours.format(hours)} h`
 export const euros = new Intl.NumberFormat('es-ES', {style: 'currency', currency: 'EUR', maximumFractionDigits: 0})
 const stamp = new Intl.DateTimeFormat('es-ES', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})
 export const when = (value: string | number | null) => value === null ? '—' : stamp.format(new Date(value))

@@ -21,6 +21,8 @@ import json
 import time
 import urllib.request
 
+from pymysql.err import ProgrammingError
+
 OSRM = "https://router.project-osrm.org"
 AGENTE = "BDIADelivery-prototipo-academico/0.1"
 BLOQUE = 40           # puntos por bloque en la API table (el servidor limita a 100)
@@ -54,7 +56,8 @@ def minutos_camion(km: float, minutos_coche: float, v_max: float = 90.0, factor:
 
 
 def calcular_matriz(puntos: dict[int, tuple[float, float]], v_max: float = 90.0,
-                    factor: float = 0.88) -> dict[tuple[int, int], tuple[float, float, float]]:
+                    factor: float = 0.88, *, faltantes: set[tuple[int, int]] | None = None,
+                    timeout: float = 60) -> dict[tuple[int, int], tuple[float, float, float]]:
     """Km, minutos de coche y minutos de camión entre todos los pares de puntos.
 
     puntos: {id: (lat, lon)} con id 0 = almacén e IdDestino para los destinos.
@@ -64,19 +67,58 @@ def calcular_matriz(puntos: dict[int, tuple[float, float]], v_max: float = 90.0,
     matriz: dict[tuple[int, int], tuple[float, float, float]] = {}
     for a in bloques:
         for b in bloques:
+            if faltantes is not None and not any((pa, pb) in faltantes for pa in a for pb in b):
+                continue
             todos = a + [x for x in b if x not in a]
             src = ";".join(str(todos.index(x)) for x in a)
             dst = ";".join(str(todos.index(x)) for x in b)
             url = (f"{OSRM}/table/v1/driving/{_coords([puntos[x] for x in todos])}"
                    f"?sources={src}&destinations={dst}&annotations=distance,duration")
-            r = _get(url)
+            r = _get(url, timeout=timeout)
             for i, pa in enumerate(a):
                 for j, pb in enumerate(b):
+                    if faltantes is not None and ((pa, pb) not in faltantes
+                                                  or r["distances"][i][j] is None or r["durations"][i][j] is None):
+                        continue
                     km = (r["distances"][i][j] or 0) / 1000
                     mc = (r["durations"][i][j] or 0) / 60
                     matriz[(pa, pb)] = (km, mc, minutos_camion(km, mc, v_max, factor))
             time.sleep(PAUSA_S)
     return matriz
+
+
+def completar_matriz(conn, puntos: dict[int, tuple[float, float]]) -> None:
+    """Completa los tramos del lote y conserva la caché de otros escenarios."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT Clave, Valor FROM ParametrosSistema WHERE Clave IN "
+                    "('UsarCarreteras', 'VelocidadMaxCamionKmh', 'FactorVelocidadCamion')")
+        parametros = {fila["Clave"]: float(fila["Valor"]) for fila in cur.fetchall()}
+        if parametros.get("UsarCarreteras") != 1:
+            return
+        marcas = ", ".join(["%s"] * len(puntos))
+        try:
+            cur.execute(f"SELECT PuntoOrigen, PuntoDestino FROM TramosCarretera "
+                        f"WHERE PuntoOrigen IN ({marcas}) AND PuntoDestino IN ({marcas})", (*puntos, *puntos))
+        except ProgrammingError as error:
+            if error.args[0] == 1146:
+                return
+            raise
+        existentes = {(fila["PuntoOrigen"], fila["PuntoDestino"]) for fila in cur.fetchall()}
+    faltantes = {(a, b) for a in puntos for b in puntos if a != b} - existentes
+    if not faltantes:
+        return
+    # Libera la instantánea de lectura antes de consultar el servicio externo.
+    conn.rollback()
+    try:
+        matriz = calcular_matriz(puntos, parametros.get("VelocidadMaxCamionKmh", 90),
+                                 parametros.get("FactorVelocidadCamion", 0.88), faltantes=faltantes, timeout=8)
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError):
+        return
+    with conn.cursor() as cur:
+        cur.executemany("INSERT INTO TramosCarretera (PuntoOrigen, PuntoDestino, Km, MinutosCoche, MinutosCamion) "
+                        "VALUES (%s, %s, %s, %s, %s) ON DUPLICATE KEY UPDATE PuntoOrigen = PuntoOrigen",
+                        [(a, b, km, mc, mt) for (a, b), (km, mc, mt) in matriz.items()])
+    conn.commit()
 
 
 def trazado(origen: tuple[float, float], destino: tuple[float, float], v_max: float = 90.0,

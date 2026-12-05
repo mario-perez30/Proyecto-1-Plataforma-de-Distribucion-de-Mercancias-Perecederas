@@ -3,7 +3,7 @@ import L from 'leaflet'
 import { useEffect, useRef } from 'react'
 import type { Order, Playback, Point, Stop, Trip } from './types'
 import { countries, numbers } from './types'
-import { onRoad, restEvents, restLabel, simulationTime } from './tripPlayback'
+import { onRoad, restEvents, restLabel, roadLabels, simulationTime } from './tripPlayback'
 import 'leaflet/dist/leaflet.css'
 
 const palette = ['#087f71', '#5266bd', '#ae6931', '#8661a8', '#277c99']
@@ -16,7 +16,7 @@ const point = (p: Point): L.LatLngTuple => [p.lat, p.lon]
 type Props = {
   orders: Order[]; depot?: Point; active?: Order; trips?: Trip[]; trip?: Trip
   onSelect: (id: number) => void; onTrip?: (id: number | undefined) => void; playback?: L.LatLngTuple | null; workbench?: boolean
-  road?: Playback; onRest?: (time: number) => void
+  road?: Playback; roadStatus?: keyof typeof roadLabels; onRest?: (time: number) => void
 }
 
 function mapInsets(surface: HTMLDivElement, workbench: boolean): [L.PointTuple, L.PointTuple] {
@@ -37,7 +37,7 @@ function mapInsets(surface: HTMLDivElement, workbench: boolean): [L.PointTuple, 
   return [[left, top], [right, bottom]]
 }
 
-export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, playback, workbench = false, road, onRest}: Props) {
+export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, playback, workbench = false, road, roadStatus = 'idle', onRest}: Props) {
   const target = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map>(null)
   const routes = useRef<L.LayerGroup>(null)
@@ -183,7 +183,7 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
         onClick={() => { if (trip) onTrip?.(undefined); else focus.current(true) }}><Crosshair size={17}/></button>
     </div>
     <div className="map-legend">
-      {trip ? <span><i/> {road?.carretera_completa ? 'Trazado por carretera' : road?.carretera ? 'Trazado parcial' : 'Viaje seleccionado'}</span>
+      {trip ? <span><i/> {roadLabels[roadStatus]}</span>
         : trips?.length ? <span><i className="dash"/> Vista general de paradas</span>
         : Object.entries(countries).filter(([id]) => shown.has(id)).map(([id, name]) =>
           <span key={id}><i style={{background: recolor[id]}}/>{name} <b>{numbers.format(shown.get(id)?.size ?? 0)}</b></span>)}

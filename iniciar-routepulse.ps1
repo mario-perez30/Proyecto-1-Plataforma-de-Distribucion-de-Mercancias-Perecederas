@@ -30,10 +30,10 @@ try {
         finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($puntero); $clave.Dispose() }
     }
 
-    $comando = @('-m', 'tools.sincronizar_demo_routepulse')
-    if ($SincronizarDemo) { $comando += '--aplicar' }
-    & $python @comando
-    if ($LASTEXITCODE -ne 0) { throw 'No se pudo validar la base de datos configurada.' }
+    if ($SincronizarDemo) {
+        & $python -m tools.sincronizar_demo_routepulse --aplicar
+        if ($LASTEXITCODE -ne 0) { throw 'No se pudo sincronizar la base de demostración.' }
+    }
 
     & $python -m flask --app webapp run --host 127.0.0.1 --port $PuertoWeb
     if ($LASTEXITCODE -ne 0) { throw "RoutePulse no pudo iniciarse en el puerto $PuertoWeb." }

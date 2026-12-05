@@ -83,8 +83,7 @@ def _fecha(valor) -> datetime:
     return valor
 
 
-def _filas(hoja, conversores, limite: int, errores: list[Incidencia]):
-    campos = CABECERAS[hoja.title]
+def filas_plantilla(hoja, campos, conversores, limite: int, errores: list[Incidencia]):
     encabezado = next(hoja.iter_rows(min_row=FILA_CABECERA, max_row=FILA_CABECERA, min_col=2,
                                     max_col=len(campos) + 1, values_only=True), ())
     if encabezado != campos:
@@ -114,21 +113,30 @@ def _filas(hoja, conversores, limite: int, errores: list[Incidencia]):
             yield fila, datos
 
 
+def abrir_plantilla(contenido: bytes):
+    with ZipFile(BytesIO(contenido)) as archivo:
+        if len(contenido) > MAX_MB * 1024**2 or sum(p.file_size for p in archivo.infolist()) > 64 * 1024**2:
+            raise ValueError(f"El archivo es demasiado grande. Divide el lote en archivos de hasta {MAX_MB} MB.")
+    return load_workbook(BytesIO(contenido), read_only=True, keep_links=False)
+
+
+ERRORES_ARCHIVO = (BadZipFile, DefusedXmlException, InvalidFileException, KeyError, OSError, ParseError)
+
+
 def leer_plantilla(contenido: bytes) -> tuple[list[PedidoImportado], list[Incidencia]]:
     """Conserva los números de fila del Excel para indicar dónde corregir los datos."""
     errores: list[Incidencia] = []
     pedidos: dict[str, PedidoImportado] = {}
     try:
-        with ZipFile(BytesIO(contenido)) as archivo:
-            if len(contenido) > MAX_MB * 1024**2 or sum(p.file_size for p in archivo.infolist()) > 64 * 1024**2:
-                raise ValueError(f"El archivo es demasiado grande. Divide el lote en archivos de hasta {MAX_MB} MB.")
-        libro = load_workbook(BytesIO(contenido), read_only=True, keep_links=False)
+        libro = abrir_plantilla(contenido)
         try:
             faltan = CABECERAS.keys() - set(libro.sheetnames)
             if faltan:
                 raise ValueError("Faltan estas hojas de la plantilla: " + ", ".join(sorted(faltan)))
-            for fila, datos in _filas(libro["Pedidos"], (_referencia, _entero, _entero, _fecha, lambda n: _entero(n, 1, 5)),
-                                      MAX_PEDIDOS, errores):
+            for fila, datos in filas_plantilla(
+                libro["Pedidos"], CABECERAS["Pedidos"], (_referencia, _entero, _entero, _fecha, lambda n: _entero(n, 1, 5)),
+                MAX_PEDIDOS, errores,
+            ):
                 referencia = datos[0]
                 if referencia in pedidos:
                     errores.append(Incidencia("Pedidos", fila, "Referencia", f"{referencia} ya aparece en la fila {pedidos[referencia].fila}."))
@@ -136,8 +144,8 @@ def leer_plantilla(contenido: bytes) -> tuple[list[PedidoImportado], list[Incide
                     pedidos[referencia] = PedidoImportado(fila, *datos)
 
             productos: dict[str, set[int]] = defaultdict(set)
-            for fila, (referencia, producto, cantidad) in _filas(
-                libro["Líneas"], (_referencia, _entero, lambda n: _entero(n, CANTIDAD_MIN, CANTIDAD_MAX)),
+            for fila, (referencia, producto, cantidad) in filas_plantilla(
+                libro["Líneas"], CABECERAS["Líneas"], (_referencia, _entero, lambda n: _entero(n, CANTIDAD_MIN, CANTIDAD_MAX)),
                 MAX_LINEAS_ARCHIVO, errores,
             ):
                 if referencia not in pedidos:
@@ -149,7 +157,7 @@ def leer_plantilla(contenido: bytes) -> tuple[list[PedidoImportado], list[Incide
                     pedidos[referencia].lineas.append((fila, producto, cantidad))
         finally:
             libro.close()
-    except (BadZipFile, DefusedXmlException, InvalidFileException, KeyError, OSError, ParseError):
+    except ERRORES_ARCHIVO:
         errores.append(Incidencia("Archivo", 0, "", "Abre el archivo en Excel y guárdalo de nuevo como .xlsx."))
     except ValueError as error:
         errores.append(Incidencia("Archivo", 0, "", str(error)))

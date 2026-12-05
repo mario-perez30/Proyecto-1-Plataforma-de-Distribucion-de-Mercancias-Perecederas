@@ -1,13 +1,51 @@
-import { Download, Search, Upload, X } from 'lucide-react'
+import { Check, Copy, Download, Search, Upload, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Dialog, matches, OrderSearch, Title } from './components'
-import { api, countries, euros, numbers, post, when } from './types'
+import { Dialog, matches, OrderSearch, Pagination, Title } from './components'
+import { api, catalogsReady, countries, euros, numbers, post, when } from './types'
 import type { Order, Workspace } from './types'
 
 type ImportResult = {
   orders: {reference: string; lines: number; units: number}[]
-  errors: {sheet: string; row: number; field: string; message: string}[]
+  errors: ImportIssue[]
   created: Record<string, number>
+}
+
+type ImportIssue = {sheet: string; row: number; field: string; message: string}
+
+function ImportIssues({issues}: {issues: ImportIssue[]}) {
+  if (!issues.length) return null
+  return <div className="table-wrap import-issues"><table>
+    <thead><tr><th>Hoja</th><th>Fila</th><th>Campo</th><th>Incidencia</th></tr></thead>
+    <tbody>{issues.map((e, i) => <tr key={i}><td>{e.sheet}</td><td>{e.row || '—'}</td><td>{e.field}</td><td>{e.message}</td></tr>)}</tbody>
+  </table></div>
+}
+
+export function ScenarioDialog({close, onCreated}: {close: () => void; onCreated: (id: number) => void}) {
+  const [name, setName] = useState('')
+  const [type, setType] = useState('Real')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  return <Dialog title="Nuevo escenario" close={close}>
+    <p>Agrupa los pedidos de una operación o de una simulación. Podrás guardar varios planes en el mismo escenario.</p>
+    <form onSubmit={async e => {
+      e.preventDefault()
+      if (busy) return
+      setBusy(true); setError('')
+      try { onCreated((await api<{id: number}>('/scenarios', post({name, type}))).id) }
+      catch (e) { setError((e as Error).message); setBusy(false) }
+    }}>
+      <label className="form-field">Nombre<input required maxLength={150} value={name}
+        placeholder="Operación diaria" onChange={e => setName(e.target.value)}/></label>
+      <label className="form-field">Uso<select value={type} onChange={e => setType(e.target.value)}>
+        <option value="Real">Operación</option><option value="Simulacion">Simulación</option>
+      </select></label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="toolbar"><button className="btn btn-primary" disabled={busy || !name.trim()}>
+        {busy ? 'Creando…' : 'Crear escenario'}
+      </button></div>
+    </form>
+  </Dialog>
 }
 
 export function ImportDialog({workspace, close, onDone}: {workspace: Workspace; close: () => void; onDone: (id: number) => void}) {
@@ -18,7 +56,7 @@ export function ImportDialog({workspace, close, onDone}: {workspace: Workspace; 
   const [busy, setBusy] = useState(false)
   const created = Object.entries(result?.created ?? {})
   async function submit(confirm: boolean) {
-    if (!file) return
+    if (!file || scenario === null) return
     const data = new FormData()
     data.set('scenario', String(scenario)); data.set('file', file); data.set('confirm', String(confirm))
     setBusy(true); setError('')
@@ -29,16 +67,13 @@ export function ImportDialog({workspace, close, onDone}: {workspace: Workspace; 
     <p>Completa las hojas Pedidos y Líneas. Usa la misma referencia en ambas y sustituye la fila de ejemplo.</p>
     <div className="toolbar"><a className="btn" href="/api/orders/template"><Download size={16}/> Descargar plantilla</a></div>
     {!created.length && <>
-      <label className="form-field">Escenario de destino<select value={scenario} disabled={busy} onChange={e => {
+      <label className="form-field">Escenario de destino<select value={scenario ?? ''} disabled={busy} onChange={e => {
         setScenario(Number(e.target.value)); setResult(undefined)
       }}>{workspace.scenarios.map(s => <option key={s.IdEscenario} value={s.IdEscenario}>{s.Nombre}</option>)}</select></label>
       <label className="form-field">Excel completado<input type="file" accept=".xlsx" disabled={busy}
         onChange={e => { setFile(e.target.files?.[0]); setResult(undefined); setError('') }}/></label>
       {error && <div className="error" role="alert">{error}</div>}
-      {result?.errors.length ? <div className="table-wrap"><table>
-        <thead><tr><th>Hoja</th><th>Fila</th><th>Campo</th><th>Incidencia</th></tr></thead>
-        <tbody>{result.errors.map((e, i) => <tr key={i}><td>{e.sheet}</td><td>{e.row || '—'}</td><td>{e.field}</td><td>{e.message}</td></tr>)}</tbody>
-      </table></div> : null}
+      <ImportIssues issues={result?.errors ?? []}/>
       {result && !result.errors.length && <div className="table-wrap"><table>
         <thead><tr><th>Referencia</th><th>Líneas</th><th>Unidades</th></tr></thead>
         <tbody>{result.orders.map(o => <tr key={o.reference}><td>{o.reference}</td><td>{o.lines}</td><td>{o.units}</td></tr>)}</tbody>
@@ -47,7 +82,7 @@ export function ImportDialog({workspace, close, onDone}: {workspace: Workspace; 
         ? <button className="btn btn-primary" disabled={busy} onClick={() => submit(true)}>Confirmar importación</button>
         : <button className="btn btn-primary" disabled={!file || busy} onClick={() => submit(false)}>{busy ? 'Validando…' : 'Validar archivo'}</button>}</div>
     </>}
-    {created.length > 0 && <>
+    {created.length > 0 && scenario !== null && <>
       <p role="status">{created.length} pedidos incorporados al lote pendiente.</p>
       <ul className="my-3">{created.map(([ref, id]) => <li key={ref}>{ref} · Pedido #{id}</li>)}</ul>
       <button className="btn btn-primary" onClick={() => onDone(scenario)}>Planificar este escenario</button>
@@ -55,31 +90,56 @@ export function ImportDialog({workspace, close, onDone}: {workspace: Workspace; 
   </Dialog>
 }
 
-type CatalogItem = {id: number; name: string; detail: string}
+type CatalogItem = {id: number; name: string; detail: string | number | null}
+type CatalogPage = {items: CatalogItem[]; total: number; page: number; pageSize: number}
 const catalog = {clients: 'Clientes', destinations: 'Destinos', products: 'Productos'} as const
+const catalogDetail = {clients: 'CIF', destinations: 'País', products: 'Vida útil'} as const
 type Catalog = keyof typeof catalog
 
 function CatalogSearch({kind, onPick}: {kind: Catalog; onPick?: (item: CatalogItem) => void}) {
   const [query, setQuery] = useState('')
-  const [items, setItems] = useState<CatalogItem[]>([])
-  const [error, setError] = useState('')
+  const [page, setPage] = useState(1)
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState<{key: string; data?: CatalogPage; error?: string}>()
+  const [copied, setCopied] = useState<{id: number; ok: boolean}>()
+  const url = `/catalog/${kind}?q=${encodeURIComponent(query.trim())}&page=${page}`
+  const key = `${url}#${attempt}`
+  const current = result?.key === key ? result : undefined
+  const resultPage = current?.data
   useEffect(() => {
     const controller = new AbortController()
     const timeout = setTimeout(() => {
-      api<{items: CatalogItem[]}>('/catalog/' + kind + '?q=' + encodeURIComponent(query), {signal:controller.signal})
-        .then(r => { setItems(r.items); setError('') })
-        .catch(e => { if (!controller.signal.aborted) setError(e.message) })
+      api<CatalogPage>(url, {signal:controller.signal})
+        .then(data => {if (!controller.signal.aborted) setResult({key, data})})
+        .catch(e => { if (!controller.signal.aborted) setResult({key, error:e.message}) })
     }, 140)
     return () => { clearTimeout(timeout); controller.abort() }
-  }, [kind, query])
+  }, [key, url])
+  async function copy(id: number) {
+    setCopied(undefined)
+    try { await navigator.clipboard.writeText(String(id)); setCopied({id, ok:true}) }
+    catch { setCopied({id, ok:false}) }
+  }
   return <>
-    <label className="search"><Search size={16}/><input aria-label={'Buscar ' + catalog[kind]} value={query} onChange={e => setQuery(e.target.value)}
-      placeholder="Buscar por nombre o código"/></label>
-    {error && <div className="error">{error}</div>}
-    <div className="table-wrap"><table><thead><tr><th>Código</th><th>Nombre</th><th>Detalle</th>{onPick && <th />}</tr></thead>
-      <tbody>{items.map(i => <tr key={i.id}><td>{i.id}</td><td>{i.name}</td><td>{i.detail}</td>
-        {onPick && <td><button className="text-button" onClick={() => onPick(i)}>Elegir</button></td>}</tr>)}</tbody>
-    </table></div>
+    <label className="search data-search"><Search size={16}/><input aria-label={'Buscar ' + catalog[kind]} value={query}
+      onChange={e => {setQuery(e.target.value);setPage(1);setCopied(undefined)}}
+      placeholder={kind === 'destinations' ? 'Buscar por ciudad, país o código' : 'Buscar por nombre o código'}/></label>
+    {copied && <p className="data-feedback" role="status">{copied.ok ? `Código ${copied.id} copiado.`
+      : `No se pudo copiar. Selecciona el código ${copied.id} en la tabla.`}</p>}
+    {!current && <p className="list-empty" role="status">Buscando en el catálogo…</p>}
+    {current?.error && <div className="error" role="alert">{current.error} <button className="text-button" onClick={() => setAttempt(n => n + 1)}>Volver a intentar</button></div>}
+    {resultPage && <>
+      {resultPage.items.length ? <div className="table-wrap"><table className="catalog-table">
+        <thead><tr><th>Código</th><th>Nombre</th><th>{catalogDetail[kind]}</th><th><span className="sr-only">Acciones</span></th></tr></thead>
+        <tbody>{resultPage.items.map(i => <tr key={i.id}><td>{i.id}</td><td>{i.name}</td>
+          <td>{i.detail === null ? '—' : kind === 'products' ? `${i.detail} días` : i.detail}</td>
+          <td>{onPick ? <button className="text-button" onClick={() => onPick(i)}>Elegir</button>
+            : <button className="btn btn-compact copy-code" aria-label={`Copiar código ${i.id}`} title={`Copiar código ${i.id}`}
+              onClick={() => copy(i.id)}>{copied?.ok && copied.id === i.id ? <><Check size={15}/><span>Copiado</span></>
+                : <><Copy size={15}/><span>Copiar</span></>}</button>}</td></tr>)}</tbody>
+      </table></div> : <p className="list-empty">{query.trim() ? 'No hay resultados para esta búsqueda.' : 'Este catálogo está vacío.'}</p>}
+      <Pagination page={resultPage.page} size={resultPage.pageSize} total={resultPage.total} onPage={next => {setPage(next);setCopied(undefined)}}/>
+    </>}
   </>
 }
 
@@ -100,6 +160,7 @@ function NewOrder({workspace, close, done}: {workspace: Workspace; close: () => 
     catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   return <Dialog title="Nuevo pedido" close={close}>
+    <p>Escenario <b>{workspace.scenarios.find(s => s.IdEscenario === workspace.scenario)?.Nombre ?? workspace.scenario}</b></p>
     <div className="toolbar">
       <button className="btn" onClick={() => setSearch('clients')}>{client?.name ?? 'Elegir cliente'}</button>
       <button className="btn" onClick={() => setSearch('destinations')}>{destination?.name ?? 'Elegir destino'}</button>
@@ -127,8 +188,75 @@ function NewOrder({workspace, close, done}: {workspace: Workspace; close: () => 
   </Dialog>
 }
 
-export function DataView({workspace, kind, onImport, onRefresh, onPlan}: {
-  workspace: Workspace; kind: 'orders' | 'catalog'; onImport: () => void; onRefresh: () => void; onPlan: () => void
+type CatalogImport = {counts: Record<string, number>; errors: ImportIssue[]; saved: boolean}
+
+function CatalogImportDialog({close, onSaved}: {close: () => void; onSaved: () => void}) {
+  const [file, setFile] = useState<File>()
+  const [result, setResult] = useState<CatalogImport>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(confirm: boolean) {
+    if (!file) return
+    const body = new FormData()
+    body.set('file', file); body.set('confirm', String(confirm))
+    setBusy(true); setError('')
+    try {
+      const response = await api<CatalogImport>('/catalog/import', {method: 'POST', body})
+      setResult(response)
+      if (response.saved) onSaved()
+    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+
+  return <Dialog title="Importar catálogos" close={close}>
+    <p>Completa las hojas de clientes, destinos o productos. Conserva los códigos para usarlos después en los pedidos.</p>
+    {!result?.saved && <>
+      <div className="toolbar"><a className="btn" href="/api/catalog/template"><Download size={16}/> Descargar plantilla</a></div>
+      <label className="form-field">Excel completado<input type="file" accept=".xlsx" disabled={busy}
+        onChange={e => {setFile(e.target.files?.[0]); setResult(undefined); setError('')}}/></label>
+    </>}
+    {error && <p className="error" role="alert">{error}</p>}
+    <ImportIssues issues={result?.errors ?? []}/>
+    {result && !result.errors.length && <div className="catalog-import-summary" role="status">
+      <b>{result.saved ? 'Catálogos guardados' : 'Archivo listo para importar'}</b>
+      <dl>{Object.entries(result.counts).map(([name, count]) => <div key={name}><dt>{name}</dt><dd>{numbers.format(count)}</dd></div>)}</dl>
+    </div>}
+    <div className="toolbar">{result?.saved
+      ? <button className="btn btn-primary" onClick={close}>Listo</button>
+      : <button className="btn btn-primary" disabled={!file || busy} onClick={() => submit(!!result && !result.errors.length)}>
+        {busy ? 'Procesando…' : result && !result.errors.length ? 'Confirmar importación' : 'Validar archivo'}
+      </button>}</div>
+  </Dialog>
+}
+
+export function CatalogView({workspace, onRefresh}: {workspace: Workspace; onRefresh: () => void}) {
+  const [tab, setTab] = useState<Catalog>('products')
+  const [importing, setImporting] = useState(false)
+  const [revision, setRevision] = useState(0)
+  return <div className="page">
+    <Title tag="GESTIÓN DE DATOS" title="Catálogo" description="Consulta los códigos que se utilizan al crear o importar pedidos.">
+      <button className="btn btn-primary" onClick={() => setImporting(true)}><Upload size={16}/> Importar catálogos</button>
+    </Title>
+    {!catalogsReady(workspace) && <div className="content-card catalog-next">
+      <b>Prepara tus catálogos</b><p>Para importar pedidos necesitas clientes, destinos y productos. Descarga la plantilla o abre el importador para comenzar.</p>
+      <a className="btn" href="/api/catalog/template"><Download size={16}/> Descargar plantilla</a>
+    </div>}
+    <div className="content-card data-card">
+      <div className="toolbar" role="group" aria-label="Tipo de catálogo">{Object.entries(catalog).map(([id, name]) =>
+        <button key={id} className={'btn' + (tab === id ? ' btn-primary' : '')} aria-pressed={tab === id}
+          onClick={() => setTab(id as Catalog)}>{name}</button>)}</div>
+      <CatalogSearch key={tab + revision} kind={tab}/>
+    </div>
+    {catalogsReady(workspace) && !workspace.orders.length && <div className="catalog-next"><a className="btn" href="#planificar">Continuar a pedidos</a></div>}
+    {importing && <CatalogImportDialog close={() => setImporting(false)}
+      onSaved={() => {setRevision(n => n + 1); onRefresh()}}/>}
+  </div>
+}
+
+const ordersPerPage = 20
+export function OrdersView({workspace, scenario, loading, onScenario, onNewScenario, onImport, onRefresh, onPlan}: {
+  workspace: Workspace; scenario: number | null; loading: boolean; onScenario: (id: number) => void
+  onNewScenario: () => void; onImport: () => void; onRefresh: () => void; onPlan: () => void
 }) {
   const [search, setSearch] = useState('')
   const [country, setCountry] = useState('')
@@ -136,46 +264,82 @@ export function DataView({workspace, kind, onImport, onRefresh, onPlan}: {
   const [newOrder, setNewOrder] = useState(false)
   const [newId, setNewId] = useState<number>()
   const [detail, setDetail] = useState<Order>()
-  const [tab, setTab] = useState<Catalog>('products')
+  const [page, setPage] = useState(1)
   const orders = workspace.orders.filter(o => (!country || country === o.country) && (!status || status === o.status) && matches(o, search))
+  const visiblePage = Math.min(page, Math.max(1, Math.ceil(orders.length / ordersPerPage)))
+  const visible = orders.slice((visiblePage - 1) * ordersPerPage, visiblePage * ordersPerPage)
+  const canAdd = !loading && scenario !== null && catalogsReady(workspace)
   return <div className="page">
-    {kind === 'catalog' ? <>
-      <Title tag="GESTIÓN DE DATOS" title="Catálogo" description="Busca los códigos que se utilizan al crear o importar pedidos."/>
-      <div className="content-card">
-        <div className="toolbar">{Object.entries(catalog).map(([id, name]) =>
-          <button key={id} className={'btn' + (tab === id ? ' btn-primary' : '')} onClick={() => setTab(id as Catalog)}>{name}</button>)}</div>
-        <CatalogSearch key={tab} kind={tab}/>
-      </div>
-    </> : <>
       <Title tag="GESTIÓN DE DATOS" title="Pedidos" description="Consulta el estado y el límite de entrega de cada pedido.">
-        <button className="btn" onClick={onImport}><Upload size={15}/> Importar Excel</button>
-        <button className="btn btn-primary" onClick={() => setNewOrder(true)}>Nuevo pedido</button>
+        <button className="btn" disabled={!canAdd} onClick={onImport}><Upload size={15}/> Importar Excel</button>
+        <button className="btn btn-primary" disabled={!canAdd} onClick={() => setNewOrder(true)}>Nuevo pedido</button>
       </Title>
+      {!loading && !catalogsReady(workspace) && <div className="content-card catalog-next">
+        <p>Para registrar pedidos, prepara primero los catálogos de clientes, destinos y productos.</p>
+        <a className="btn" href="#datos">Ir a Datos</a>
+      </div>}
       {newId && <div className="content-card toolbar" role="status">Pedido #{newId} guardado.<button className="btn" onClick={onPlan}>Planificar</button></div>}
-      <div className="content-card">
-        <div className="toolbar">
-          <OrderSearch value={search} change={setSearch}/>
-          <select aria-label="País" value={country} onChange={e => setCountry(e.target.value)}><option value="">Todos los países</option>
+      <div className="content-card data-card">
+        <div className="toolbar order-toolbar">
+          <label className="form-field">Escenario<select value={scenario ?? ''} disabled={loading} onChange={e => onScenario(Number(e.target.value))}>
+            {scenario === null && <option value="" disabled>Elige un escenario</option>}
+            {workspace.scenarios.map(s => <option key={s.IdEscenario} value={s.IdEscenario}>{s.Nombre}</option>)}
+          </select></label>
+          <button className="btn" disabled={loading} onClick={onNewScenario}>Nuevo escenario</button>
+          <OrderSearch value={search} change={value => {setSearch(value);setPage(1)}}/>
+          <select aria-label="País" value={country} onChange={e => {setCountry(e.target.value);setPage(1)}}><option value="">Todos los países</option>
             {Object.entries(countries).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
-          <select aria-label="Estado" value={status} onChange={e => setStatus(e.target.value)}><option value="">Todos los estados</option>
+          <select aria-label="Estado" value={status} onChange={e => {setStatus(e.target.value);setPage(1)}}><option value="">Todos los estados</option>
             {[...new Set(workspace.orders.map(o => o.status))].map(s => <option key={s}>{s}</option>)}</select>
         </div>
-        <div className="table-wrap"><table><thead><tr>{['Pedido','Cliente','Destino','Estado','Unidades','Límite de entrega',''].map(h => <th key={h}>{h}</th>)}</tr></thead>
-          <tbody>{orders.map(o => <tr key={o.id}><td>#{o.id}</td><td>{o.customer}</td><td>{o.city} · {o.country}</td><td>{o.status}</td>
-            <td>{numbers.format(o.units)}</td><td>{when(o.deadline)}</td><td><button className="text-button" onClick={() => setDetail(o)}>Detalles</button></td></tr>)}</tbody>
-        </table>{!orders.length && <p className="list-empty">No hay pedidos que coincidan.</p>}</div>
+        {loading ? <p className="list-empty" role="status">Cargando pedidos del escenario…</p> : <>
+          {visible.length ? <div className="table-wrap"><table className="orders-table">
+            <thead><tr><th>Pedido</th><th className="order-extra">Cliente</th><th>Destino</th><th>Estado</th>
+              <th className="order-extra">Unidades</th><th>Límite de entrega</th><th><span className="sr-only">Acciones</span></th></tr></thead>
+            <tbody>{visible.map(o => <tr key={o.id}><td>#{o.id}</td><td className="order-extra">{o.customer}</td>
+              <td><b>{o.city}</b><small>{countries[o.country] ?? o.country}</small></td><td><span className="order-status" data-pending={o.status === 'Pendiente'}>{o.status}</span></td>
+              <td className="order-extra">{numbers.format(o.units)}</td><td>{when(o.deadline)}</td>
+              <td><button className="text-button" aria-label={`Ver detalles del pedido ${o.id}`} onClick={() => setDetail(o)}>Ver</button></td></tr>)}</tbody>
+          </table></div> : <p className="list-empty">{workspace.orders.length ? 'No hay pedidos que coincidan.' : 'Este escenario no tiene pedidos.'}</p>}
+          <Pagination page={visiblePage} size={ordersPerPage} total={orders.length} onPage={setPage} singular="pedido" plural="pedidos"/>
+        </>}
       </div>
-    </>}
     {newOrder && <NewOrder workspace={workspace} close={() => setNewOrder(false)}
       done={id => {setNewOrder(false);setNewId(id);onRefresh()}}/>}
-    {detail && <Dialog title={'Pedido #' + detail.id} close={() => setDetail(undefined)}>
-      <p>{detail.customer} · {detail.city} · {detail.status}</p>
-      <dl className="my-3 grid grid-cols-2 gap-3">
-        {Object.entries({'Fecha del pedido':when(detail.ordered), 'Inicio de fabricación':when(detail.production),
-          'Disponible':when(detail.ready), 'Caducidad':when(detail.expiry), 'Límite de entrega':when(detail.deadline),
-          'Prioridad':detail.priority, 'Líneas':detail.lines, 'Importe':euros.format(detail.amount)}).map(([name,value]) =>
-          <div key={name}><dt><small>{name}</small></dt><dd>{value}</dd></div>)}
-      </dl>
-    </Dialog>}
+    {detail && workspace.scenario !== null && <OrderDetails order={detail} scenario={workspace.scenario} close={() => setDetail(undefined)}/>}
   </div>
+}
+
+type OrderLine = {number: number; product: number; name: string; quantity: number}
+
+function OrderDetails({order, scenario, close}: {order: Order; scenario: number; close: () => void}) {
+  const [lines, setLines] = useState<OrderLine[]>()
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    api<{lines: OrderLine[]}>(`/orders/${order.id}/lines?scenario=${scenario}`, {signal:controller.signal})
+      .then(data => {if (!controller.signal.aborted) setLines(data.lines)})
+      .catch(e => {if (!controller.signal.aborted) setError(e.message)})
+    return () => controller.abort()
+  }, [order.id, scenario, attempt])
+  return <Dialog title={`Pedido #${order.id}`} close={close} className="order-detail">
+    <p>{order.customer} · {order.city}, {countries[order.country] ?? order.country} · {order.status}</p>
+    <dl className="order-detail-dates">
+      <div><dt>Listo para salir</dt><dd>{when(order.ready)}</dd></div>
+      <div><dt>Límite de entrega</dt><dd>{when(order.deadline)}</dd></div>
+    </dl>
+    <h3>Productos del pedido</h3>
+    {error && <div className="error" role="alert">{error} <button className="text-button" onClick={() => {setError('');setAttempt(n => n + 1)}}>Volver a intentar</button></div>}
+    {!lines && !error && <p className="list-empty" role="status">Cargando productos…</p>}
+    {lines && (lines.length ? <div className="table-wrap order-lines"><table>
+      <thead><tr><th>Código</th><th>Producto</th><th>Unidades</th></tr></thead>
+      <tbody>{lines.map(line => <tr key={line.number}><td>{line.product}</td><td>{line.name}</td><td>{numbers.format(line.quantity)}</td></tr>)}</tbody>
+    </table></div> : <p className="list-empty">Este pedido no tiene productos registrados.</p>)}
+    <dl className="order-detail-meta">
+      {Object.entries({'Fecha del pedido':when(order.ordered), 'Inicio de fabricación':when(order.production),
+        'Caducidad':when(order.expiry), 'Prioridad':order.priority, 'Líneas':order.lines, 'Importe':euros.format(order.amount)}).map(([name,value]) =>
+        <div key={name}><dt><small>{name}</small></dt><dd>{value}</dd></div>)}
+    </dl>
+  </Dialog>
 }

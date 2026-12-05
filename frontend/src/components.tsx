@@ -1,4 +1,4 @@
-import { ChevronRight, Clock3, Search, Truck, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Clock3, Search, Truck, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { countries, numbers, when } from './types'
 import type { Order, Trip } from './types'
@@ -28,6 +28,20 @@ export function Title({tag, title, description, children}: {tag?: string; title:
 export function OrderSearch({value, change}: {value: string; change: (value: string) => void}) {
   return <label className="search"><Search size={16}/><input aria-label="Buscar pedidos" placeholder="Buscar pedido, cliente o ciudad"
     value={value} onChange={e => change(e.target.value)}/>{value && <button aria-label="Limpiar búsqueda" onClick={() => change('')}><X size={14}/></button>}</label>
+}
+
+export function Pagination({page, size, total, onPage, singular = 'resultado', plural = 'resultados'}: {
+  page: number; size: number; total: number; onPage: (page: number) => void; singular?: string; plural?: string
+}) {
+  const start = (page - 1) * size
+  const end = Math.min(page * size, total)
+  return <div className="list-pagination">
+    <span role="status">{total ? `${start + 1}–${end} de ` : ''}{numbers.format(total)} {total === 1 ? singular : plural}</span>
+    {total > size && <div>
+      <button className="btn btn-compact" aria-label="Página anterior" disabled={page === 1} onClick={() => onPage(page - 1)}><ChevronLeft size={17}/></button>
+      <button className="btn btn-compact" aria-label="Página siguiente" disabled={end >= total} onClick={() => onPage(page + 1)}><ChevronRight size={17}/></button>
+    </div>}
+  </div>
 }
 
 export const matches = (order: Order, search: string) =>

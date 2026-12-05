@@ -120,7 +120,7 @@ El código de la interfaz está en `frontend/`. Al compilarlo se generan los arc
 ### Primera vez en Windows (PowerShell)
 
 1. Abre PowerShell en la carpeta raíz del repositorio, donde están `README.md`, `webapp.py` e `iniciar-routepulse.ps1`. Usa una versión del repositorio que incluya esos archivos y `frontend/`.
-2. Ten instalados Python 3.12, Node.js 24 y pnpm 11. Arranca MySQL. Si aún no tienes `BDIADelivery`, sigue la sección [Instalar la base de datos](#instalar-la-base-de-datos). Si ya tienes una base con los datos del proyecto, consérvala y aplica solo las migraciones que falten. El script 01 recrea la base completa.
+2. Ten instalados Python 3.12, Node.js 24 y pnpm 11. Arranca MySQL. Para la demo, sigue [Instalar la base de datos](#instalar-la-base-de-datos). Para empezar con datos propios, sigue [Instalación para un cliente](#instalación-para-un-cliente). Si ya tienes una base de la demo, consérvala y aplica solo las migraciones que falten. El script 01 recrea la base completa.
 3. Si todavía no tienes el entorno `.venv`, créalo e instala las dependencias Python:
 
    ```powershell
@@ -151,7 +151,32 @@ Para ver **135 pedidos pendientes en España, Portugal y Andorra**, añade `-Sin
 powershell -NoProfile -ExecutionPolicy Bypass -File .\iniciar-routepulse.ps1 -SolicitarClave -SincronizarDemo
 ```
 
-El script comprueba que **Dataset inicial** contiene los 133 pedidos base y añade las dos altas de demostración que falten. Aplica la migración 08 si falta la tabla de referencias. Puedes repetir el comando sin duplicar los pedidos. Si hay pedidos ajenos a la demo o faltan pedidos del lote base, la sincronización se detiene antes de modificar los pedidos. Los scripts de instalación siguen cargando los 133 pedidos originales. Para trabajar con tus propios datos, usa el comando de arranque sin `-SincronizarDemo`.
+El script comprueba que **Dataset inicial** contiene los 133 pedidos base y añade las dos altas de demostración que falten. Aplica la migración 08 si falta la tabla de referencias. Puedes repetir el comando sin duplicar los pedidos. Si hay pedidos ajenos a la demo o faltan pedidos del lote base, la sincronización se detiene antes de modificar los pedidos. Los scripts de la demo siguen cargando los 133 pedidos originales.
+
+### Instalación para un cliente
+
+1. Genera el SQL para una base nueva. Esto conserva la base `BDIADelivery` de la demo y prepara una instalación con el almacén de Mataró, los tipos de camiones y el escenario vacío **Operación diaria**. Los clientes, destinos, productos, pedidos, matrículas y conductores se dejan vacíos.
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m tools.preparar_routepulse_cliente --salida "$env:TEMP\routepulse-cliente.sql"
+   ```
+
+2. En MySQL Workbench, abre y ejecuta el SQL generado con una cuenta que pueda crear bases, con la opción de detener el script ante el primer error. El nombre por defecto es `BDIADelivery_Cliente`. Si ya existe, elige otro con `--base` y repite la generación. Ejecuta el SQL una sola vez por base nueva.
+3. En PowerShell selecciona esa base y arranca RoutePulse:
+
+   ```powershell
+   $env:BDIA_DB = 'BDIADelivery_Cliente'
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\iniciar-routepulse.ps1 -SolicitarClave
+   ```
+
+4. Abre [RoutePulse](http://127.0.0.1:8082/) y sigue **Planifica tu primer reparto**. En **Datos → Importar catálogos**, descarga el Excel, completa las hojas de **Clientes**, **Destinos** y **Productos**, valida y confirma. Puedes cargar las hojas por separado. Asigna un código entero positivo a cada registro y usa esos mismos códigos en la plantilla de pedidos. El importador añade registros y avisa si un código ya existe. Para cada destino, indica el país y las coordenadas en grados decimales.
+5. Pulsa **Continuar a pedidos** y después **Importar pedidos**. Descarga su plantilla, rellena **Pedidos** y **Líneas**, valida y confirma. Pulsa **Planificar este escenario**, calcula y guarda el reparto. La planificación calcula la flota teórica. Si la base no tiene matrículas o conductores, las rutas guardadas quedan sin esa asignación.
+
+Al calcular, RoutePulse solicita a OSRM los tramos que falten para el lote y guarda los disponibles para futuras consultas. OSRM recibe las coordenadas de los puntos, sin datos de clientes ni de pedidos. Si faltan tramos, el resultado avisa que usa distancias estimadas. Para reproducir un viaje se requiere el trazado completo.
+
+#### Cambiar o crear un escenario
+
+Un escenario agrupa los pedidos de una operación o de una simulación. Los catálogos se comparten dentro de la base y cada escenario admite varios planes guardados. Cambia de escenario en el selector de **Planificar** o **Pedidos**. En **Pedidos → Nuevo escenario**, indica el nombre y el uso. Tras crearlo, RoutePulse lo selecciona. Al importar un Excel puedes elegir otro **Escenario de destino**.
 
 ### Desarrollo del frontend
 
@@ -169,9 +194,11 @@ Si MySQL requiere contraseña, la ejecución directa de `webapp.py` usa `BDIA_PA
 
 1. En **Planificar**, elige el escenario o pulsa **Importar pedidos** en la barra flotante de la esquina superior derecha del mapa. El panel de pedidos muestra el próximo límite de entrega y los vehículos disponibles. El lote usa todos los pedidos pendientes por defecto. La búsqueda y el filtro por país ayudan a localizarlos. Usa **Personalizar lote** para calcular un lote específico.
 2. Si quieres cambiar los ajustes, abre **Objetivo y vehículo**. Con **Menos camiones y entregas más tempranas**, primero se busca reducir la flota y después se intenta acortar el tiempo medio hasta la entrega con esa flota. En **Opciones avanzadas** puedes ajustar el tiempo de cálculo. Pulsa **Listo** y después **Calcular rutas**. La vista general muestra el orden de paradas. Selecciona un viaje para cargar su trazado por carretera y ver las horas previstas. Las marcas **P** y **D** indican respectivamente una pausa corta y un descanso diario. Su posición sobre la carretera es estimada y sirve para la simulación académica.
-3. Guarda el resultado válido desde el panel de resultados y ábrelo desde **Planes**. El historial muestra la fecha y hora de generación, con los más recientes primero. Busca por número, escenario o método, o filtra por un intervalo de fechas. Pulsa **Ver plan** para ver el conductor y la matrícula asignados, seguir el viaje con la línea de tiempo y consultar la velocidad estimada del segmento. Desde el detalle se puede comparar con otros planes del mismo lote o pulsar **Eliminar plan** y confirmar para borrar el plan y sus rutas y paradas. Los pedidos siguen en el escenario. En pantallas estrechas, los botones al pie del mapa abren y cierran los paneles.
+3. Guarda el resultado válido y ábrelo desde **Planes**. El historial muestra la fecha, el objetivo, los camiones y el tiempo medio desde que los pedidos están listos hasta que se entregan. Puedes buscar por objetivo, escenario, número o método y filtrar por fechas. La comparación de planes del mismo lote indica cuántas horas antes o después entrega cada plan respecto al seleccionado. **Ver plan** abre los viajes, con su conductor, matrícula y velocidad estimada. Mientras se carga el trazado se indica el estado de la consulta. Si falta algún tramo, puedes volver a intentar cargarlo. En pantallas estrechas, los botones al pie del mapa abren y cierran los paneles. Desde el detalle también puedes confirmar **Eliminar plan** para borrar sus rutas y paradas y conservar los pedidos.
 
-En **Pedidos** puedes importar un Excel con la plantilla o crear un pedido de forma manual. **Datos** incluye los catálogos de clientes, productos y destinos.
+En **Pedidos** puedes cambiar el escenario, filtrar los pedidos y recorrer la lista por páginas. Pulsa **Ver** para consultar los productos y sus cantidades, la fecha en que el pedido está listo y su límite de entrega. También puedes importar un Excel con la plantilla o crear un pedido de forma manual.
+
+En **Datos** puedes consultar los catálogos paginados de clientes, productos y destinos, con el total de resultados de cada búsqueda. Los destinos muestran su país y los productos su vida útil. Usa **Copiar** para llevar el código del catálogo a la plantilla de Excel.
 
 Las coordenadas se usan para la simulación académica. La accesibilidad física de cada destino en tráiler queda fuera de esta simulación. El mapa base de OpenStreetMap se carga por internet.
 

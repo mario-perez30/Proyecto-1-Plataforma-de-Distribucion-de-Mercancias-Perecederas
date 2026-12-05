@@ -2,12 +2,12 @@ import { Activity, ArrowDownToLine, Box, CalendarClock, ChevronDown, ChevronRigh
   Compass, Database, MapPin, PanelsTopLeft, Route, SlidersHorizontal, Truck, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { DataView, ImportDialog } from './views'
+import { CatalogView, ImportDialog, OrdersView, ScenarioDialog } from './views'
 import { SavedView } from './PlansView'
 import { MapView } from './MapView'
 import { Dialog, matches, OrderSearch, Title, TripList, TripStops } from './components'
 import { TripRoadDetails, useTripPlayback } from './tripPlayback'
-import { algorithms, api, countries, euros, numbers, post, when } from './types'
+import { algorithms, api, catalogsReady, countries, euros, formatHours, numbers, planGoals as goals, post, when } from './types'
 import type { Draft, Workspace } from './types'
 import './styles.css'
 
@@ -21,8 +21,6 @@ const currentPlan = () => {
   const match = /^#planes\/([1-9]\d*)$/.exec(window.location.hash)
   return match ? Number(match[1]) : undefined
 }
-const goals = {few: 'Usar menos camiones',
-  arrival: 'Menos camiones y entregas más tempranas', early: 'Entregar antes'} as const
 
 function App() {
   const [screen, setScreen] = useState(current)
@@ -32,6 +30,7 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [problem, setProblem] = useState('')
   const [importing, setImporting] = useState(false)
+  const [creatingScenario, setCreatingScenario] = useState(false)
   const [activePlan, setActivePlan] = useState(currentPlan)
 
   useEffect(() => {
@@ -52,6 +51,7 @@ function App() {
   const navigate = (next: Screen) => { setScreen(next); window.location.hash = next }
   const reload = () => setRefresh(n => n + 1)
   const openPlan = (id: number) => { window.location.hash = `planes/${id}` }
+  const newScenario = () => setCreatingScenario(true)
   const connection = problem ? 'Sin conexión' : loading ? 'Cargando datos' : 'Datos conectados'
   return <div className="app-shell">
     <aside className="rail">
@@ -76,23 +76,27 @@ function App() {
           : <>
             <div className={screen === 'planificar' ? '' : 'hidden'}>
               <Planner key={workspace.scenario} workspace={workspace} loading={loading} onScenario={setScenario}
-                onImport={() => setImporting(true)} onSaved={openPlan}/>
+                onNewScenario={newScenario} onImport={() => setImporting(true)} onSaved={openPlan}/>
             </div>
-            {screen === 'pedidos' && <DataView workspace={workspace} kind="orders" onImport={() => setImporting(true)}
+            {screen === 'pedidos' && <OrdersView key={workspace.scenario} workspace={workspace} scenario={scenario ?? workspace.scenario}
+              loading={loading || (scenario !== undefined && scenario !== workspace.scenario)} onScenario={setScenario}
+              onNewScenario={newScenario} onImport={() => setImporting(true)}
               onRefresh={reload} onPlan={() => navigate('planificar')}/>}
             {screen === 'planes' && <SavedView depot={workspace.depot} workspace={workspace} plan={activePlan} />}
-            {screen === 'datos' && <DataView workspace={workspace} kind="catalog" onImport={() => setImporting(true)}
-              onRefresh={reload} onPlan={() => navigate('planificar')}/>}
+            {screen === 'datos' && <CatalogView workspace={workspace} onRefresh={reload}/>}
           </>}
       </main>
     </div>
     {importing && workspace && <ImportDialog workspace={workspace} close={() => setImporting(false)}
       onDone={id => { setScenario(id); reload(); setImporting(false); navigate('planificar') }}/>}
+    {creatingScenario && <ScenarioDialog close={() => setCreatingScenario(false)}
+      onCreated={id => {setScenario(id); setCreatingScenario(false)}}/>}
   </div>
 }
 
-function Planner({workspace, loading, onScenario, onImport, onSaved}: {
-  workspace: Workspace; loading: boolean; onScenario: (id: number) => void; onImport: () => void; onSaved: (id: number) => void
+function Planner({workspace, loading, onScenario, onNewScenario, onImport, onSaved}: {
+  workspace: Workspace; loading: boolean; onScenario: (id: number) => void
+  onNewScenario: () => void; onImport: () => void; onSaved: (id: number) => void
 }) {
   const [query, setQuery] = useState('')
   const [country, setCountry] = useState('')
@@ -121,6 +125,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
   const trip = draft?.routes.find(r => r.id === tripId)
   const road = useTripPlayback(trip && draft ? `/drafts/${draft.draft}/trips/${trip.id}/playback` : undefined)
   const selectionCountries = new Set(picked.map(o => o.country))
+  const firstPlan = !workspace.orders.length
   const update = () => {
     setError(''); setDraft(undefined); setTripId(undefined); setSaved(undefined)
     setMobilePanel(panel => panel === 'result' ? null : panel)
@@ -161,22 +166,33 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
   const calculateButton = <button className="btn btn-primary full" disabled={busy || loading || !picked.length || !vehicle} onClick={calculate}>
     {busy ? <span className="spinner"/> : <Route size={18}/>} {busy ? 'Calculando rutas…' : 'Calcular rutas'}
   </button>
+  const calculationStatus = busy && <div className="operation-status" role="status">
+    <b>Buscando un plan para {numbers.format(picked.length)} {picked.length === 1 ? 'pedido' : 'pedidos'}</b>
+    <small>{goals[goal]}</small>
+  </div>
 
   return <div className="map-workbench planner-workbench" data-sheet={mobilePanel ?? undefined}>
     <MapView orders={draft ? [] : picked} depot={workspace.depot} active={draft ? undefined : selectedOrder}
-      trips={draft?.routes} trip={trip} road={road.data} onSelect={chooseOrder} onTrip={setTripId} workbench/>
+      trips={draft?.routes} trip={trip} road={road.data} roadStatus={road.status} onSelect={chooseOrder} onTrip={setTripId} workbench/>
     <div className="workbench-top" data-map-overlay="top">
       <Title title="Planificador de rutas"/>
       <div className="workbench-actions" role="group" aria-label="Acciones de planificación">
-        <div className="scenario-select"><span>Escenario</span><select aria-label="Escenario" value={workspace.scenario}
-          disabled={busy || saving || loading} onChange={e => onScenario(Number(e.target.value))}>
+        <div className="scenario-select"><span>Escenario</span><select aria-label="Escenario" value={workspace.scenario ?? ''}
+          disabled={busy || saving || loading} onChange={e => {
+            if (e.target.value === 'new') { e.currentTarget.value = String(workspace.scenario ?? ''); onNewScenario() }
+            else onScenario(Number(e.target.value))
+          }}>
+          {workspace.scenario === null && <option value="" disabled>Elige un escenario</option>}
           {workspace.scenarios.map(s => <option key={s.IdEscenario} value={s.IdEscenario}>{s.Nombre}</option>)}
+          <option value="new">+ Nuevo escenario</option>
         </select><ChevronDown size={16}/></div>
-        <button className="btn workbench-import" aria-label="Importar pedidos" title="Importar pedidos" onClick={onImport}>
+        {!firstPlan && <button className="btn workbench-import" aria-label="Importar pedidos" title="Importar pedidos"
+          disabled={loading || !catalogsReady(workspace)} onClick={onImport}>
           <Upload size={17}/><span>Importar pedidos</span>
-        </button>
+        </button>}
       </div>
     </div>
+    {firstPlan ? <FirstPlan workspace={workspace} loading={loading} onNewScenario={onNewScenario} onImport={onImport}/> : <>
     {draft && <section id="planner-result" className="dispatch-panel workbench-panel result-float" data-map-overlay="right" aria-label="Resultado de planificación">
       <div className="panel-header"><div className="panel-kicker"><Activity size={15}/> {trip ? 'TRAYECTO SELECCIONADO' : 'RESULTADO DEL REPARTO'}</div>
         <h2>{trip ? `Camión ${trip.truck} · viaje ${trip.number}` : draft.valid
@@ -193,6 +209,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
             <Metric icon={CircleCheck} label="Fuera de plazo" value={draft.checks.late}/>
             <Metric icon={MapPin} label="Distancia" value={numbers.format(Math.round(draft.km)) + ' km'}/>
           </div>
+          {!draft.road && <p className="notice">Sin datos de carretera para todo el lote. El plan usa distancias estimadas.</p>}
           <div className="pricing"><div><span>Coste de reparto</span><strong>{euros.format(draft.cost)}</strong></div>
             <div><span>Compra de la flota completa</span><b>{euros.format(draft.investment)}</b></div></div>
           {!draft.valid && <div className="notice" role="alert">
@@ -204,7 +221,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
           <details className="advanced"><summary>Detalles del cálculo <ChevronDown size={15}/></summary>
             <p>{draft.guarantee || 'El cálculo muestra la mejor solución encontrada.'}</p>
             <p>{goal === 'arrival' ? goals.arrival : algorithms[draft.algorithm]} · {draft.seconds.toFixed(1)} s · {numbers.format(Math.round(draft.emissions))} kg CO₂</p>
-            {goal === 'arrival' && <p>Tiempo medio desde que el pedido está listo hasta su entrega: {numbers.format(Math.round(draft.deliveryMeanHours * 10) / 10)} h.</p>}
+            <p>Tiempo medio desde que el pedido está listo hasta su entrega: {formatHours(draft.deliveryMeanHours)}.</p>
             <p>Referencia de externalización: {euros.format(draft.external)}</p>
           </details>
         </>}
@@ -261,6 +278,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
           <ChevronRight className="settings-chevron" size={17}/>
         </button>
         {error && <p className="error" role="alert">{error}</p>}
+        {calculationStatus}
         <div className="workbench-desktop-action">{calculateButton}</div>
       </div>}
     </section>
@@ -272,6 +290,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
         onClick={() => setMobilePanel(mobilePanel === 'result' ? null : 'result')}><Activity size={17}/> Resultado</button> : calculateButton}
     </div>
     {!draft && error && <p className="error workbench-mobile-error" role="alert">{error}</p>}
+    {busy && mobilePanel !== 'orders' && <div className="workbench-mobile-status">{calculationStatus}</div>}
     {settingsOpen && <Dialog title="Objetivo y vehículo" className="settings-dialog" close={() => setSettingsOpen(false)}>
       <div className="settings-fields">
         <label className="form-field">Objetivo<select value={goal} onChange={e => setGoal(e.target.value as keyof typeof goals)}>
@@ -295,7 +314,40 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
       </details>
       <form method="dialog" className="settings-actions"><button className="btn btn-primary">Listo</button></form>
     </Dialog>}
+    </>}
   </div>
+}
+
+function FirstPlan({workspace, loading, onNewScenario, onImport}: {
+  workspace: Workspace; loading: boolean; onNewScenario: () => void; onImport: () => void
+}) {
+  const ready = catalogsReady(workspace)
+  const missing = [
+    !workspace.catalogs.clients && 'clientes', !workspace.catalogs.destinations && 'destinos',
+    !workspace.catalogs.products && 'productos',
+  ].filter(Boolean).join(', ')
+  return <section className="dispatch-panel workbench-panel onboarding-panel" data-map-overlay="left" aria-label="Primer reparto">
+    <div className="panel-header">
+      <div className="panel-kicker"><Compass size={16}/> PRIMER REPARTO</div>
+      <h2>Planifica tu primer reparto</h2>
+      <p>Prepara tus datos, añade los pedidos y calcula sus rutas desde el almacén de {workspace.depot.city}.</p>
+    </div>
+    <ol className="onboarding-steps">
+      <li><span className="onboarding-step">{ready ? <CircleCheck size={19}/> : '1'}</span><div>
+        <b>Prepara los catálogos</b><p>{ready ? 'Clientes, destinos y productos disponibles.' : `Faltan datos de ${missing}.`}</p>
+        {!ready && <a className="btn btn-primary" href="#datos"><Database size={16}/> Abrir Datos</a>}
+      </div></li>
+      <li><span className="onboarding-step">2</span><div>
+        <b>Carga tus pedidos</b><p>Descarga la plantilla de pedidos y usa los códigos de tus catálogos.</p>
+        {ready && (workspace.scenario === null
+          ? <button className="btn btn-primary" disabled={loading} onClick={onNewScenario}>Nuevo escenario</button>
+          : <button className="btn btn-primary" disabled={loading} onClick={onImport}><Upload size={16}/> Importar pedidos</button>)}
+      </div></li>
+      <li><span className="onboarding-step">3</span><div>
+        <b>Calcula y guarda tus rutas</b><p>Al importar los pedidos podrás calcular un plan y guardarlo en Planes.</p>
+      </div></li>
+    </ol>
+  </section>
 }
 
 function Metric({icon: Icon, value, label}: {icon: typeof Truck; value: number | string; label: string}) {

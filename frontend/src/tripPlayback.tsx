@@ -17,7 +17,11 @@ export function useTripPlayback(url?: string) {
     return () => controller.abort()
   }, [url, attempt])
   const current = result?.url === url ? result : undefined
-  return {data: current?.data, error: current?.error, loading: !!url && !current,
+  const data = current?.data
+  const missing = data?.tramos.filter(segment => segment === null).length ?? 0
+  const status: keyof typeof roadLabels = !url ? 'idle' : !current ? 'loading' : data?.carretera_completa ? 'ready'
+    : data && data.tramos.length > missing ? 'partial' : 'unavailable'
+  return {data, error: current?.error, status, missing, loading: status === 'loading',
     retry: () => { setResult(undefined); setAttempt(n => n + 1) }}
 }
 
@@ -49,13 +53,18 @@ export function playbackAt(data: Playback, time: number) {
 
 export const restEvents = (data?: Playback) => data?.eventos.filter(e => e.tipo === 'pausa' || e.tipo === 'descanso') ?? []
 export const restLabel = (event: DrivingEvent) => event.tipo === 'pausa' ? 'Pausa corta' : 'Descanso diario'
+export const roadLabels = {idle: 'Viaje seleccionado', loading: 'Cargando trazado…', ready: 'Trazado por carretera',
+  partial: 'Trazado parcial', unavailable: 'Trazado no disponible'}
 
 export function TripRoadDetails({road}: {road: ReturnType<typeof useTripPlayback>}) {
-  if (road.loading) return <p className="list-empty" role="status">Cargando trazado y descansos…</p>
+  if (road.loading) return <div className="operation-status trip-operation" role="status">
+    <b>Cargando trazado por carretera…</b><small>La simulación se habilitará cuando esté listo el recorrido.</small>
+  </div>
   const breaks = restEvents(road.data)
   return <section className="trip-rests" aria-label="Descansos previstos">
-    {(road.error || (road.data && !road.data.carretera_completa)) && <div className="notice" role="status">
-      <p>{road.error ?? 'Falta el trazado por carretera de algún tramo. Puedes volver a intentarlo.'}</p>
+    {(road.status === 'partial' || road.status === 'unavailable') && <div className="notice" role="status">
+      <b>{roadLabels[road.status]}</b>
+      <p>{road.error ?? `Tramos pendientes de cargar: ${road.missing} de ${road.data?.tramos.length}. La simulación requiere el recorrido completo.`}</p>
       <button className="text-button" onClick={road.retry}>Volver a intentar</button>
     </div>}
     {road.data && <><h3>Descansos previstos</h3>
