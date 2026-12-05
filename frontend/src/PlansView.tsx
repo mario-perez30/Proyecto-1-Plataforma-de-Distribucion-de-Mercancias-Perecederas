@@ -1,8 +1,9 @@
-import { ArrowLeft, ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Route, Search, X } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Route, Search, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Title, TripList, TripStops } from './components'
+import { Dialog, Title, TripList, TripStops } from './components'
 import { MapView } from './MapView'
-import { algorithms, api, euros, numbers, when } from './types'
+import { playbackAt, simulationTime, TripRoadDetails, useTripPlayback } from './tripPlayback'
+import { algorithms, api, euros, numbers } from './types'
 import type { Order, Playback, Point, Saved, Trip, Workspace } from './types'
 
 function PlaybackControl({data, time, change}: {data: Playback; time: number; change: (time: number) => void}) {
@@ -17,18 +18,18 @@ function PlaybackControl({data, time, change}: {data: Playback; time: number; ch
     },80)
     return () => window.clearTimeout(tick)
   }, [playing, time, data.fin, speed, change])
-  const event = data.eventos.find(e => time >= e.inicio && time < e.fin)
-  const labels: Record<string,string> = {conduccion:'En carretera', pausa:'Pausa', descanso:'Descanso', carga:'Cargando', descarga:'Descargando'}
+  const {event, speed: kmh} = playbackAt(data, time)
+  const labels: Record<string,string> = {conduccion:'En carretera', pausa:'Pausa corta', descanso:'Descanso diario', carga:'Cargando', descarga:'Descargando'}
   return <div className="play-control">
-    <strong>{event ? labels[event.tipo] ?? event.tipo : 'Viaje terminado'}</strong>
-    <small>{when(time)} · {data.matricula} · {data.conductor}</small>
+    <strong>{event ? labels[event.tipo] ?? event.tipo : 'Viaje terminado'} · {numbers.format(Math.round(kmh))} km/h</strong>
+    <small>{simulationTime(time)} · {data.matricula} · {data.conductor}</small>
     <input aria-label="Tiempo de simulación" type="range" min={data.inicio} max={data.fin} step={60000} value={time}
       onChange={e => change(Number(e.target.value))}/>
     <div className="toolbar">
       <button className="btn btn-compact" onClick={() => { if (time === data.fin) change(data.inicio); setPlaying(!playing) }}>
         {playing ? <Pause size={15}/> : <Play size={15}/>} {playing ? 'Pausa' : 'Reproducir'}</button>
       <button className="btn btn-compact" aria-label="Reiniciar" onClick={() => {setPlaying(false);change(data.inicio)}}><RotateCcw size={15}/></button>
-      <select aria-label="Velocidad" value={speed} onChange={e => setSpeed(Number(e.target.value))}>
+      <select aria-label="Ritmo de reproducción" value={speed} onChange={e => setSpeed(Number(e.target.value))}>
         <option value="600">10 min/s</option><option value="3600">1 h/s</option><option value="14400">4 h/s</option>
       </select>
     </div>
@@ -74,7 +75,8 @@ export function SavedView({depot, workspace, plan}: {depot: Point; workspace: Wo
   return <>
     <div hidden={plan !== undefined}><PlanDirectory plans={plans} scenarios={scenarios}/></div>
     {current && <PlanDetails key={current.id} depot={depot} current={current} scenario={scenarios.get(current.scenario)}
-      cohort={plans.filter(p => p.scenario === current.scenario && p.cohort === current.cohort)}/>}
+      cohort={plans.filter(p => p.scenario === current.scenario && p.cohort === current.cohort)}
+      onDeleted={() => {setPlans(plans.filter(p => p.id !== current.id));window.location.hash = 'planes'}}/>}
     {plan !== undefined && !current && <div className="page">
       <Title title="Plan no encontrado"><BackToPlans/></Title>
       <div className="content-card">El plan {plan} no está disponible en el historial.</div>
@@ -96,7 +98,8 @@ function PlanDirectory({plans, scenarios}: {plans: Saved[]; scenarios: Map<numbe
     const matchesSearch = planNumber ? plan.id === Number(planNumber) : terms.every(term => text.includes(term))
     return (!from || day >= from) && (!to || day <= to) && matchesSearch
   })
-  const start = page * plansPerPage
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(matches.length / plansPerPage) - 1))
+  const start = currentPage * plansPerPage
   const visible = matches.slice(start, start + plansPerPage)
 
   return <div className="page">
@@ -132,8 +135,8 @@ function PlanDirectory({plans, scenarios}: {plans: Saved[]; scenarios: Map<numbe
       {matches.length > 0 && <div className="plan-pagination">
         <span role="status">{start + 1}–{start + visible.length} de {numbers.format(matches.length)} {matches.length === 1 ? 'plan' : 'planes'}</span>
         {matches.length > plansPerPage && <div>
-          <button className="btn btn-compact" aria-label="Página anterior" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft size={17}/></button>
-          <button className="btn btn-compact" aria-label="Página siguiente" disabled={start + plansPerPage >= matches.length} onClick={() => setPage(page + 1)}><ChevronRight size={17}/></button>
+          <button className="btn btn-compact" aria-label="Página anterior" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={17}/></button>
+          <button className="btn btn-compact" aria-label="Página siguiente" disabled={start + plansPerPage >= matches.length} onClick={() => setPage(currentPage + 1)}><ChevronRight size={17}/></button>
         </div>}
       </div>}
     </section>
@@ -144,14 +147,18 @@ function BackToPlans() {
   return <a className="btn" href="#planes"><ArrowLeft size={17}/> Volver a planes</a>
 }
 
-function PlanDetails({depot, current, scenario, cohort}: {depot: Point; current: Saved; scenario?: string; cohort: Saved[]}) {
+function PlanDetails({depot, current, scenario, cohort, onDeleted}: {
+  depot: Point; current: Saved; scenario?: string; cohort: Saved[]; onDeleted: () => void
+}) {
   const [selected, setSelected] = useState<number>()
   const [routes, setRoutes] = useState<Trip[]>()
-  const [playback, setPlayback] = useState<Playback>()
+  const [running, setRunning] = useState(false)
   const [time, setTime] = useState(0)
   const [error, setError] = useState('')
-  const [simulating, setSimulating] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   useEffect(() => {
     const controller = new AbortController()
     api<{routes: Trip[]}>('/plans/' + current.id,{signal:controller.signal}).then(r => setRoutes(r.routes))
@@ -159,38 +166,51 @@ function PlanDetails({depot, current, scenario, cohort}: {depot: Point; current:
     return () => controller.abort()
   }, [current.id])
   const trip = routes?.find(r => r.id === selected)
+  const road = useTripPlayback(trip ? `/plans/${current.id}/trips/${trip.id}/playback` : undefined)
+  const playback = running ? road.data : undefined
 
-  async function simulate() {
-    if (!trip) return
-    setSimulating(true); setError('')
-    try {
-      const data = await api<Playback>(`/plans/${current.id}/trips/${trip.id}/playback`)
-      setPlayback(data); setTime(data.inicio); setMobileOpen(false)
-    } catch (e) {setError((e as Error).message)} finally {setSimulating(false)}
+  function simulate() {
+    if (!road.data?.carretera_completa) return
+    setTime(road.data.inicio); setRunning(true); setMobileOpen(false)
   }
-  function choose(id: number | undefined) { if (!simulating) {setSelected(id);setPlayback(undefined)} }
+  async function deletePlan() {
+    setDeleting(true); setDeleteError('')
+    try {
+      await api(`/plans/${current.id}`, {method:'DELETE'})
+      onDeleted()
+    } catch (e) {setDeleteError((e as Error).message)} finally {setDeleting(false)}
+  }
+  function choose(id: number | undefined) {setSelected(id);setRunning(false)}
 
   const generated = new Date(current.date)
   return <>
     <div className="map-workbench saved-workbench" data-sheet={mobileOpen ? 'result' : undefined}>
       <MapView orders={noOrders} depot={depot} trips={routes} trip={trip} onSelect={() => {}} onTrip={choose}
-        playback={vehiclePosition(playback, time)} workbench/>
+        road={road.data} onRest={value => {if (road.data?.carretera_completa) {simulate();setTime(value)}}}
+        playback={playback ? playbackAt(playback, time).position : undefined} workbench/>
       <div className="workbench-top" data-map-overlay="top">
         <Title title={`Plan ${current.id}`} description={`Generado el ${dateLabel.format(generated)} a las ${timeLabel.format(generated)} · ${method(current)}`}/>
-        <div className="workbench-actions" role="group" aria-label="Acciones del plan"><BackToPlans/></div>
+        <div className="workbench-actions" role="group" aria-label="Acciones del plan"><BackToPlans/>
+          <button className="btn delete-plan" aria-label="Eliminar plan" title="Eliminar plan" onClick={() => {setDeleteError('');setConfirmDelete(true)}}>
+            <Trash2 size={16}/><span>Eliminar plan</span>
+          </button>
+        </div>
       </div>
       <section id="saved-trips" className="dispatch-panel workbench-panel result-float" data-map-overlay="right" aria-label="Viajes del plan">
         <div className="panel-header"><div className="panel-kicker">{scenario}</div>
           <h2>{trip ? `Camión ${trip.truck} · viaje ${trip.number}` : 'Resumen del reparto'}</h2>
           <p>{trip ? `${trip.stops.length} paradas · ${numbers.format(Math.round(trip.km))} km` : `${current.orders} pedidos · ${current.trips} viajes · ${euros.format(current.cost)}`}</p></div>
-        <div className="panel-scroll" key={trip?.id ?? 'overview'}>{routes ? trip ? <TripStops trip={trip}/> : <TripList routes={routes} onSelect={choose}/>
+        <div className="panel-scroll" key={trip?.id ?? 'overview'}>{routes ? trip ? <>
+          <p className="trip-driver"><small>Conductor</small><b>{trip.driver ?? 'Sin asignar'}</b><small>{trip.plate ?? 'Sin matrícula asignada'}</small></p>
+          <TripStops trip={trip}/><TripRoadDetails road={road}/>
+        </> : <TripList routes={routes} onSelect={choose}/>
           : !error && <p className="list-empty" role="status">Cargando viajes…</p>}
           {error && <div className="error" role="alert">{error}</div>}
         </div>
         {(!playback || trip) && <div className="panel-footer">
-          {!playback && <button className="btn btn-primary full" disabled={!trip || simulating}
-            onClick={simulate}><Play size={16}/>{simulating ? 'Preparando viaje…' : 'Simular viaje'}</button>}
-          {trip && <button className="btn btn-text full" disabled={simulating} onClick={() => choose(undefined)}>Ver todos los viajes</button>}
+          {!playback && <button className="btn btn-primary full" disabled={!road.data?.carretera_completa}
+            onClick={simulate}><Play size={16}/>{road.loading ? 'Cargando trazado…' : 'Simular viaje'}</button>}
+          {trip && <button className="btn btn-text full" onClick={() => choose(undefined)}>Ver todos los viajes</button>}
         </div>}
       </section>
       {playback && <div className="workbench-playback" data-map-overlay="bottom">
@@ -214,15 +234,13 @@ function PlanDetails({depot, current, scenario, cohort}: {depot: Point; current:
           <td>{p.utilization}%</td><td>{numbers.format(Math.round(p.emissions))} kg</td><td>{p.late ?? '—'}</td></tr>)}</tbody>
       </table></div>
     </section></div>
+    {confirmDelete && <Dialog title={`Eliminar plan ${current.id}`} close={() => setConfirmDelete(false)}>
+      <p>Se eliminarán el plan, sus viajes y sus paradas. Los pedidos seguirán en el escenario.</p>
+      {deleteError && <p className="error" role="alert">{deleteError}</p>}
+      <form method="dialog" className="settings-actions gap-2"><button className="btn" disabled={deleting}>Cancelar</button>
+        <button type="button" className="btn btn-danger" onClick={deletePlan} disabled={deleting}>
+        {deleting ? 'Eliminando…' : 'Eliminar plan'}
+      </button></form>
+    </Dialog>}
   </>
-}
-
-function vehiclePosition(playback: Playback | undefined, time: number): [number,number] | null {
-  if (!playback) return null
-  const event = playback.eventos.find(e => time >= e.inicio && time < e.fin)
-  if (!event) return playback.puntos.at(-1) ?? null
-  const [a,b] = [playback.puntos[event.tramo], playback.puntos[event.tramo + 1]]
-  if (!a || !b) return a ?? playback.puntos[0]
-  const proportion = event.f0 + (event.f1-event.f0)*(time-event.inicio)/Math.max(1,event.fin-event.inicio)
-  return [a[0]+(b[0]-a[0])*proportion,a[1]+(b[1]-a[1])*proportion]
 }

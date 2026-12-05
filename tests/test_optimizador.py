@@ -98,6 +98,31 @@ def test_flota_reutiliza_camion_cuando_hay_tiempo(escenario):
     assert viajes[camiones[0][1]].salida >= viajes[camiones[0][0]].regreso
 
 
+def test_objetivo_conjunto_prueba_un_reparto_mas_barato_con_la_misma_flota(escenario, monkeypatch):
+    from optimizador import flota_minima
+
+    esc = replace(escenario, pedidos=escenario.pedidos[:2])
+    km = matriz_escenario(esc)
+    iniciales = [evaluar_viaje([i], esc, km) for i in range(2)]
+    conjunto = evaluar_viaje([0, 1], esc, km)
+    assert conjunto.factible and conjunto.coste_total < sum(v.coste_total for v in iniciales)
+    monkeypatch.setattr(flota_minima, "resolver_columnas", lambda *a, **k: ([[0], [1]], {"cota_coste": None}))
+    monkeypatch.setattr(flota_minima, "cota_camiones", lambda *a: 1)
+    monkeypatch.setattr(flota_minima, "adelantar", lambda viajes, plan, *a: (plan, None))
+
+    def mas_barato(esc, km, candidatos, viajes, camiones, fin, *, coste_max_centimos):
+        assert camiones == 1
+        assert coste_max_centimos == sum(round(v.coste_total * 100) for v in iniciales) - 1
+        return [conjunto], ([conjunto], [[0]])
+
+    monkeypatch.setattr(flota_minima, "_con_otros_viajes", mas_barato)
+    normal = planificar(esc, segundos=6)
+    resultado = planificar(esc, segundos=6, refinar_coste=True)
+    assert resultado.num_camiones == normal.num_camiones == 1
+    assert resultado.coste_total < normal.coste_total
+    assert resultado.parametros_algoritmo["refinar_coste"]
+
+
 def test_eventos_cubren_todo_el_viaje_sin_huecos(escenario):
     v = evaluar_viaje([5], escenario, matriz_escenario(escenario))      # Lisboa: viaje largo
     tipos = [e["tipo"] for e in v.eventos]
@@ -110,12 +135,56 @@ def test_eventos_cubren_todo_el_viaje_sin_huecos(escenario):
     assert horas == pytest.approx(v.horas_conduccion)
 
 
+@pytest.mark.parametrize("incompleto", [None, [[38.7223, -9.1393, 0, 0]]])
+def test_reproduccion_web_conserva_trazado_y_descansos_sin_inventar_tramos(escenario, incompleto):
+    from optimizador.simulacion import datos_animacion
+
+    viaje = evaluar_viaje([5], escenario, matriz_escenario(escenario))
+    trazado = [[41.5381, 2.4445, 0, 0], [40.7, 0.1, 100, 65], [38.7223, -9.1393, 900, 85]]
+    ruta = {"NumCamion": 1, "NumViaje": 1, "Conductor": "Conductor de prueba", "Matricula": "TEST",
+            "Paradas": [{"IdPedido": viaje.ids_pedidos[0], "Ciudad": "Lisboa", "IdPais": "PT"}]}
+    datos = datos_animacion(escenario, viaje, ruta, {}, [trazado, incompleto], solo_carretera=True)
+    assert datos["tramos"][0]["p"] == [p[:2] for p in trazado]
+    assert datos["tramos"][0]["v"] == [65, 85]
+    assert datos["tramos"][1] is None
+    assert not datos["carretera_completa"]
+    assert {"pausa", "descanso"} <= {e["tipo"] for e in datos["eventos"]}
+    assert datos["conductor"] == "Conductor de prueba"
+
+
 def test_desplazar_viaje_mueve_tambien_los_eventos(escenario):
     from optimizador.viajes import desplazar_viaje
     v = evaluar_viaje([0], escenario, matriz_escenario(escenario))
     v2 = desplazar_viaje(v, v.salida + timedelta(hours=3))
     assert v2.eventos[0]["inicio"] - v.eventos[0]["inicio"] == timedelta(hours=3)
     assert v2.regreso - v.regreso == timedelta(hours=3)
+
+
+def test_objetivo_flota_y_llegadas_prioriza_camiones_y_acepta_entregar_antes(escenario, monkeypatch):
+    from optimizador import flota_minima
+    from optimizador.viajes import desplazar_viaje
+
+    escenario.pedidos = escenario.pedidos[:1]
+    km = matriz_escenario(escenario)
+    temprano = evaluar_viaje([0], escenario, km)
+    tardio = desplazar_viaje(temprano, temprano.salida + timedelta(hours=1))
+    temprano_mas_caro = replace(temprano, coste_peajes=temprano.coste_peajes + 50)
+
+    monkeypatch.setattr(flota_minima, "resolver_columnas", lambda *a, **k: ([[0]], {"cota_coste": None}))
+    monkeypatch.setattr(flota_minima, "cota_camiones", lambda *a, **k: 1)
+    monkeypatch.setattr(flota_minima, "asignar_flota", lambda *a: ([tardio], [[0]]))
+    monkeypatch.setattr(flota_minima, "adelantar", lambda viajes, plan, *a: (plan, None))
+
+    def alternativa(*args, priorizar_llegadas):
+        assert priorizar_llegadas and args[4] == 1
+        return [temprano_mas_caro], ([temprano_mas_caro], [[0]])
+
+    monkeypatch.setattr(flota_minima, "_con_otros_viajes", alternativa)
+    solucion = planificar(escenario, segundos=5, refinar_llegadas=True)
+    assert solucion.num_camiones == 1
+    assert solucion.entrega_media_h == pytest.approx((temprano.paradas[0].llegada - LISTO).total_seconds() / 3600)
+    assert solucion.coste_total > tardio.coste_total
+    assert solucion.parametros_algoritmo["refinar_llegadas"] is True
 
 
 def test_conductor_descansa_entre_viajes(escenario):

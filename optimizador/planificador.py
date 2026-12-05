@@ -36,7 +36,8 @@ def matriz_escenario(esc: Escenario) -> list[list[float]]:
 
 
 def planificar(esc: Escenario, algoritmo: str = "flota", segundos: int = 60,
-               coste_fijo_viaje: float = 10_000.0, camiones_extra: int = 0) -> Solucion:
+               coste_fijo_viaje: float = 10_000.0, camiones_extra: int = 0, *, refinar_coste: bool = False,
+               refinar_llegadas: bool = False) -> Solucion:
     """Calcula las rutas con el algoritmo elegido y asigna los viajes a camiones.
 
     algoritmo: "directo" (un camión por pedido, línea base), "clarke-wright", "ortools",
@@ -44,6 +45,8 @@ def planificar(esc: Escenario, algoritmo: str = "flota", segundos: int = 60,
                o "flota" (menos camiones, después menor coste y después entregas lo antes
                posible: ver flota_minima.py).
     camiones_extra: solo con "flota", camiones de más sobre la flota mínima para entregar antes.
+    refinar_coste: solo con "flota", busca un coste menor con la flota encontrada.
+    refinar_llegadas: solo con "flota", busca entregas más tempranas con la flota encontrada.
     """
     if algoritmo not in ALGORITMOS:
         raise ValueError(f"Algoritmo desconocido: {algoritmo}. Opciones: {', '.join(ALGORITMOS)}")
@@ -64,7 +67,12 @@ def planificar(esc: Escenario, algoritmo: str = "flota", segundos: int = 60,
     else:
         from .flota_minima import resolver_flota   # elige los viajes y ya los reparte entre los camiones
         coste_fijo_viaje = 0.0                     # este método no usa la penalización por viaje
-        viajes, camiones, info = resolver_flota(esc, km, segundos=segundos, camiones_extra=camiones_extra)
+        viajes, camiones, info = resolver_flota(esc, km, segundos=segundos, camiones_extra=camiones_extra,
+                                                refinar_coste=refinar_coste, refinar_llegadas=refinar_llegadas)
+        if refinar_coste:
+            info["refinar_coste"] = True
+        if refinar_llegadas:
+            info["refinar_llegadas"] = True
 
     if algoritmo != "flota":
         # Horarios exactos; si un viaje no cumple plazos, se divide en viajes de un pedido

@@ -6,6 +6,7 @@ import { DataView, ImportDialog } from './views'
 import { SavedView } from './PlansView'
 import { MapView } from './MapView'
 import { Dialog, matches, OrderSearch, Title, TripList, TripStops } from './components'
+import { TripRoadDetails, useTripPlayback } from './tripPlayback'
 import { algorithms, api, countries, euros, numbers, post, when } from './types'
 import type { Draft, Workspace } from './types'
 import './styles.css'
@@ -20,6 +21,8 @@ const currentPlan = () => {
   const match = /^#planes\/([1-9]\d*)$/.exec(window.location.hash)
   return match ? Number(match[1]) : undefined
 }
+const goals = {few: 'Usar menos camiones',
+  arrival: 'Menos camiones y entregas más tempranas', early: 'Entregar antes'} as const
 
 function App() {
   const [screen, setScreen] = useState(current)
@@ -98,7 +101,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
   const [selection, setSelection] = useState<Set<number>>(new Set())
   const [vehicle, setVehicle] = useState(() => workspace.vehicles.find(v => v.TipoVehiculo.includes('40 t'))?.IdTipoVehiculo
     ?? workspace.vehicles[0]?.IdTipoVehiculo ?? 0)
-  const [goal, setGoal] = useState('few')
+  const [goal, setGoal] = useState<keyof typeof goals>('few')
   const [algorithm, setAlgorithm] = useState('flota')
   const [seconds, setSeconds] = useState(15)
   const [extra, setExtra] = useState(1)
@@ -116,6 +119,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
   const visible = (draft ? picked : pending).filter(o => (!country || o.country === country) && matches(o, query))
   const selectedOrder = picked.find(o => o.id === active)
   const trip = draft?.routes.find(r => r.id === tripId)
+  const road = useTripPlayback(trip && draft ? `/drafts/${draft.draft}/trips/${trip.id}/playback` : undefined)
   const selectionCountries = new Set(picked.map(o => o.country))
   const update = () => {
     setError(''); setDraft(undefined); setTripId(undefined); setSaved(undefined)
@@ -141,8 +145,8 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
     setBusy(true); update()
     try {
       const result = await api<Draft>('/calculate', post({scenario: workspace.scenario, vehicle,
-        orders: custom ? picked.map(o => o.id) : null, algorithm: goal === 'early' ? 'flota' : algorithm, seconds,
-        extra: goal === 'early' ? extra : 0}))
+        orders: custom ? picked.map(o => o.id) : null, algorithm: goal === 'few' ? algorithm : 'flota', seconds,
+        extra: goal === 'early' ? extra : 0, refineArrival: goal === 'arrival'}))
       setDraft(result)
       setMobilePanel('result')
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
@@ -160,7 +164,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
 
   return <div className="map-workbench planner-workbench" data-sheet={mobilePanel ?? undefined}>
     <MapView orders={draft ? [] : picked} depot={workspace.depot} active={draft ? undefined : selectedOrder}
-      trips={draft?.routes} trip={trip} onSelect={chooseOrder} onTrip={setTripId} workbench/>
+      trips={draft?.routes} trip={trip} road={road.data} onSelect={chooseOrder} onTrip={setTripId} workbench/>
     <div className="workbench-top" data-map-overlay="top">
       <Title title="Planificador de rutas"/>
       <div className="workbench-actions" role="group" aria-label="Acciones de planificación">
@@ -175,7 +179,9 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
     </div>
     {draft && <section id="planner-result" className="dispatch-panel workbench-panel result-float" data-map-overlay="right" aria-label="Resultado de planificación">
       <div className="panel-header"><div className="panel-kicker"><Activity size={15}/> {trip ? 'TRAYECTO SELECCIONADO' : 'RESULTADO DEL REPARTO'}</div>
-        <h2>{trip ? `Camión ${trip.truck} · viaje ${trip.number}` : draft.valid ? draft.optimal ? 'Objetivo demostrado' : 'Mejor plan encontrado' : 'Revisa el resultado'}</h2>
+        <h2>{trip ? `Camión ${trip.truck} · viaje ${trip.number}` : draft.valid
+          ? draft.optimal ? (goal === 'arrival' ? 'Flota mínima demostrada' : 'Objetivo demostrado') : 'Mejor plan encontrado'
+          : 'Revisa el resultado'}</h2>
         {trip ? <p>{trip.stops.length} paradas · {numbers.format(Math.round(trip.km))} km</p>
           : <p>{numbers.format(draft.covered)} de {numbers.format(draft.orders)} pedidos previstos · {draft.road ? 'Distancias por carretera' : 'Distancias estimadas'}</p>}
       </div>
@@ -197,11 +203,12 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
           </div>}
           <details className="advanced"><summary>Detalles del cálculo <ChevronDown size={15}/></summary>
             <p>{draft.guarantee || 'El cálculo muestra la mejor solución encontrada.'}</p>
-            <p>{algorithms[draft.algorithm]} · {draft.seconds.toFixed(1)} s · {numbers.format(Math.round(draft.emissions))} kg CO₂</p>
+            <p>{goal === 'arrival' ? goals.arrival : algorithms[draft.algorithm]} · {draft.seconds.toFixed(1)} s · {numbers.format(Math.round(draft.emissions))} kg CO₂</p>
+            {goal === 'arrival' && <p>Tiempo medio desde que el pedido está listo hasta su entrega: {numbers.format(Math.round(draft.deliveryMeanHours * 10) / 10)} h.</p>}
             <p>Referencia de externalización: {euros.format(draft.external)}</p>
           </details>
         </>}
-        {trip ? <TripStops trip={trip}/> : <TripList routes={draft.routes} onSelect={id => {setTripId(id);setMobilePanel(null)}}/>}
+        {trip ? <><TripStops trip={trip}/><TripRoadDetails road={road}/></> : <TripList routes={draft.routes} onSelect={id => {setTripId(id);setMobilePanel(null)}}/>}
       </div>
       <div className="panel-footer">
         {trip && <button className="btn btn-text full" onClick={() => setTripId(undefined)}>Ver todos los viajes</button>}
@@ -250,7 +257,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
       {!draft && <div className="panel-footer">
         <button className="settings-trigger" aria-haspopup="dialog" disabled={busy || loading} onClick={() => setSettingsOpen(true)}>
           <span className="settings-icon"><SlidersHorizontal size={17}/></span>
-          <span><b>Objetivo y vehículo</b><small>{goal === 'early' ? 'Entregar antes' : 'Usar menos camiones'}</small></span>
+          <span><b>Objetivo y vehículo</b><small>{goals[goal]}</small></span>
           <ChevronRight className="settings-chevron" size={17}/>
         </button>
         {error && <p className="error" role="alert">{error}</p>}
@@ -267,9 +274,10 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
     {!draft && error && <p className="error workbench-mobile-error" role="alert">{error}</p>}
     {settingsOpen && <Dialog title="Objetivo y vehículo" className="settings-dialog" close={() => setSettingsOpen(false)}>
       <div className="settings-fields">
-        <label className="form-field">Objetivo<select value={goal} onChange={e => setGoal(e.target.value)}>
-          <option value="few">Usar menos camiones</option><option value="early">Entregar antes</option>
+        <label className="form-field">Objetivo<select value={goal} onChange={e => setGoal(e.target.value as keyof typeof goals)}>
+          {Object.entries(goals).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select></label>
+        {goal === 'arrival' && <p>Busca primero una flota pequeña. Con esa flota, intenta reducir el tiempo medio desde que cada pedido está listo hasta su entrega.</p>}
         <label className="form-field">Tipo de vehículo<select value={vehicle} onChange={e => setVehicle(Number(e.target.value))}>
           {workspace.vehicles.map(v => <option value={v.IdTipoVehiculo} key={v.IdTipoVehiculo}>{v.TipoVehiculo}</option>)}
         </select></label>
@@ -279,7 +287,7 @@ function Planner({workspace, loading, onScenario, onImport, onSaved}: {
         <div className="settings-fields">
           {goal === 'early' ? <label className="form-field">Camiones adicionales<input type="number" min={1} max={10} value={extra}
             onChange={e => setExtra(Number(e.target.value))}/></label>
-            : <label className="form-field">Algoritmo<select value={algorithm} onChange={e => setAlgorithm(e.target.value)}>
+            : goal === 'few' && <label className="form-field">Algoritmo<select value={algorithm} onChange={e => setAlgorithm(e.target.value)}>
               {Object.entries(algorithms).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
           <label className="form-field">Tiempo de búsqueda (s)<input type="number" min={5} max={300} value={seconds}
             onChange={e => setSeconds(Number(e.target.value))}/></label>

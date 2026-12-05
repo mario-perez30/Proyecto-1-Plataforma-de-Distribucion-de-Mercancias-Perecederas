@@ -22,7 +22,7 @@ from optimizador.modelo import Escenario, Solucion
 from optimizador.pedidos import crear_pedido
 from optimizador.persistencia import guardar_solucion
 from optimizador.planificador import ALGORITMOS, planificar
-from optimizador.simulacion import carga_de_pedidos, cargar_rutas, datos_animacion, viaje_de_ruta
+from optimizador.simulacion import carga_de_pedidos, cargar_rutas, datos_animacion, trazados_de_viaje, viaje_de_ruta
 
 RAIZ = Path(__file__).resolve().parent
 DIST = RAIZ / "frontend" / "dist"
@@ -120,6 +120,12 @@ def calcular():
     algoritmo = datos.get("algorithm", "flota")
     if algoritmo not in ALGORITMOS:
         raise ValueError("Selecciona un método de cálculo disponible.")
+    refinar_coste = datos.get("refineCost", False)
+    refinar_llegadas = datos.get("refineArrival", False)
+    if type(refinar_coste) is not bool or (refinar_coste and (algoritmo != "flota" or extra)):
+        raise ValueError("El objetivo de camiones y coste requiere la búsqueda de flota sin camiones adicionales.")
+    if type(refinar_llegadas) is not bool or (refinar_llegadas and (algoritmo != "flota" or extra or refinar_coste)):
+        raise ValueError("El objetivo de camiones y entregas requiere la búsqueda de flota sin camiones adicionales.")
     ids = datos.get("orders")
     if ids is not None and not isinstance(ids, list):
         raise ValueError("La selección de pedidos debe ser una lista.")
@@ -127,7 +133,8 @@ def calcular():
         esc = cargar_escenario(conn, escenario, tipo, ids_pedidos=tuple(map(entero, ids)) if ids is not None else None)
     if not esc.pedidos:
         raise ValueError("No hay pedidos pendientes en el lote.")
-    sol = planificar(esc, algoritmo, segundos=segundos, camiones_extra=extra)
+    sol = planificar(esc, algoritmo, segundos=segundos, camiones_extra=extra,
+                     refinar_coste=refinar_coste, refinar_llegadas=refinar_llegadas)
     entregas = Counter(p.pedido.id for v in sol.viajes for p in v.paradas)
     esperados = {p.id for p in esc.pedidos}
     carga = timedelta(hours=esc.params.carga_h)
@@ -162,6 +169,7 @@ def calcular():
             "optimal": sol.demostrado, "algorithm": algoritmo, "road": esc.carretera is not None,
             "orders": len(esperados), "covered": sum(entregas[i] == 1 for i in esperados),
             "trucks": sol.num_camiones, "km": sol.km_total, "cost": sol.coste_total, "external": sol.coste_externalizado,
+            "deliveryMeanHours": sol.entrega_media_h,
             "investment": sol.num_camiones * esc.tipo.precio_adquisicion, "emissions": sol.kg_co2,
             "seconds": sol.tiempo_calculo_s, "capacity": esc.tipo.capacidad, "routes": rutas}
 
@@ -230,6 +238,41 @@ def ver_plan(identificador):
     return {"routes": resultados}
 
 
+@app.delete("/api/plans/<int:identificador>")
+def eliminar_plan(identificador):
+    with cerrojo, closing(conectar()) as conn, conn.cursor() as cur:
+        # Las claves foráneas eliminan las rutas y paradas en la misma transacción.
+        cur.execute("DELETE FROM Planificaciones WHERE IdPlanificacion = %s", (identificador,))
+        if not cur.rowcount:
+            abort(404, "No se encontró la planificación.")
+        conn.commit()
+        for clave in [k for k, item in borradores.items() if item.guardado == identificador]:
+            borradores.pop(clave)
+    return {"id": identificador}
+
+
+@app.get("/api/drafts/<string:clave>/trips/<int:ruta>/playback")
+def reproduccion_borrador(clave, ruta):
+    with cerrojo:
+        item = borradores.get(clave)
+        if item is None or item.vence < monotonic():
+            abort(404, "Vuelve a calcular el plan para consultar sus viajes.")
+    for camion, indices in enumerate(item.solucion.camiones, 1):
+        if ruta - 1 in indices:
+            viaje = item.solucion.viajes[ruta - 1]
+            if not viaje.paradas:
+                break
+            esc = item.escenario
+            destinos = filas("SELECT IdDestino, Ciudad, IdPais FROM Destinos")
+            por_id = {d["IdDestino"]: d for d in destinos}
+            actual = {"NumCamion": camion, "NumViaje": indices.index(ruta - 1) + 1, "Paradas": [
+                {"IdPedido": p.pedido.id, **por_id[p.pedido.id_destino]} for p in viaje.paradas]}
+            with closing(conectar()) as conn:
+                trazados = trazados_de_viaje(conn, esc, viaje)
+            return datos_animacion(esc, viaje, actual, {}, trazados, solo_carretera=True)
+    abort(404, "No se encontró el viaje.")
+
+
 @app.get("/api/plans/<int:plan>/trips/<int:ruta>/playback")
 def reproduccion(plan, ruta):
     with closing(conectar()) as conn:
@@ -239,7 +282,8 @@ def reproduccion(plan, ruta):
             abort(404, "No se encontró el viaje.")
         viaje = viaje_de_ruta(esc, matriz, actual)
         carga = carga_de_pedidos(conn, viaje.ids_pedidos)
-    return datos_animacion(esc, viaje, actual, carga)
+        trazados = trazados_de_viaje(conn, esc, viaje)
+    return datos_animacion(esc, viaje, actual, carga, trazados, solo_carretera=True)
 
 
 @app.get("/api/orders/template")

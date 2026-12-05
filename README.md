@@ -87,6 +87,8 @@ Paquete `optimizador/` en Python. Lee un escenario de la BD, calcula las rutas y
 
 Al final, con los mismos viajes y camiones (y, por tanto, el mismo coste), `flota` reparte las salidas para que los pedidos **lleguen lo antes posible**. Indica la espera media hasta que sale cada viaje y una cota inferior de esa espera. Con `--camiones-extra N` (en la app, «Camiones de más») se añaden N camiones para entregar antes, y así se puede ver cuánto compensa comprar alguno más.
 
+En RoutePulse, **Menos camiones y entregas más tempranas** busca primero una flota pequeña y prueba combinaciones de viajes para reducir el tiempo medio desde que cada pedido está listo hasta su entrega. Este objetivo no añade camiones a la flota encontrada. Si aparece «Flota mínima demostrada», la demostración se refiere al número de camiones. El tiempo de entrega corresponde a la mejor combinación encontrada en la búsqueda.
+
 `columnas` minimiza una penalización por viaje (10.000 €, que no es un coste real) más el coste real de los viajes. Si puede, **demuestra** que la solución es la óptima para ese objetivo. Si no, y ya usa el mínimo demostrado de viajes, indica cuánto podría bajar el coste como mucho. Si no tiene tiempo para calcularlo, lo dice. La demostración se refiere al modelo, con los km, tiempos y costes de la BD y cada viaje saliendo cuando todos sus pedidos están listos; no incluye el número de camiones. El método está explicado en `optimizador/columnas.py`.
 
 Un camión puede hacer varios viajes si llega a tiempo. Con los otros algoritmos, los viajes se reparten con un método rápido (*best fit*), que puede usar más camiones de los necesarios. Los horarios respetan el Reglamento (CE) 561/2006: pausa de 45 min cada 4,5 h y descanso de 11 h tras 9 h de conducción.
@@ -109,11 +111,51 @@ Con `UsarCarreteras = 1` (por defecto), el optimizador usa los km y tiempos por 
 .venv/Scripts/python -m optimizador.carreteras --hasta-pedido 133 --sql database/07_matriz_carretera.sql
 ```
 
-En la simulación, el trazado de cada tramo se pide a OSRM la primera vez y se guarda en `GeometriaTramos`. Sin conexión, la ruta se dibuja en línea recta. Datos de rutas © colaboradores de OpenStreetMap (ODbL).
+En la simulación, el trazado de cada tramo se pide a OSRM la primera vez y se guarda en `GeometriaTramos`. RoutePulse requiere el trazado completo para reproducir un viaje. Los tiempos de planificación proceden de una matriz estática y no incorporan cortes, tráfico en directo ni restricciones por franja horaria. Datos de rutas © colaboradores de OpenStreetMap (ODbL).
 
 ## RoutePulse (React)
 
-Con la base de datos configurada y las dependencias Python instaladas, compila la interfaz con Node.js 24 y pnpm 11:
+El código de la interfaz está en `frontend/`. Al compilarlo se generan los archivos que abre el navegador en `frontend/dist/`. El servidor Python de `webapp.py` sirve esos archivos y consulta MySQL. La dirección `127.0.0.1` apunta al propio equipo, así que cada integrante arranca su servidor y abre la interfaz en su ordenador.
+
+### Primera vez en Windows (PowerShell)
+
+1. Abre PowerShell en la carpeta raíz del repositorio, donde están `README.md`, `webapp.py` e `iniciar-routepulse.ps1`. Usa una versión del repositorio que incluya esos archivos y `frontend/`.
+2. Ten instalados Python 3.12, Node.js 24 y pnpm 11. Arranca MySQL. Si aún no tienes `BDIADelivery`, sigue la sección [Instalar la base de datos](#instalar-la-base-de-datos). Si ya tienes una base con los datos del proyecto, consérvala y aplica solo las migraciones que falten. El script 01 recrea la base completa.
+3. Si todavía no tienes el entorno `.venv`, créalo e instala las dependencias Python:
+
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+### Arrancar y abrir la interfaz
+
+Desde la carpeta raíz, ejecuta:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\iniciar-routepulse.ps1 -SolicitarClave
+```
+
+El script instala y compila el frontend si aún no existe `frontend/dist/index.html`. Cuando aparezca `Clave de MySQL`, escribe la contraseña de esa conexión directamente en PowerShell y pulsa Enter. La contraseña se introduce sin mostrar los caracteres. Si tu usuario no tiene contraseña, omite `-SolicitarClave`.
+
+**Cuando la terminal muestre `Running on http://127.0.0.1:8082`, abre [RoutePulse](http://127.0.0.1:8082/) en el navegador.** Deja la terminal abierta mientras uses la aplicación. Para detenerla, pulsa `Ctrl+C`. En los siguientes arranques basta con ejecutar el mismo comando. Después de cambiar el código del frontend, añade `-Compilar` para actualizar la compilación.
+
+- **Conexión a MySQL.** Por defecto se usa `127.0.0.1:3306`, el usuario `root` y la base `BDIADelivery`. Si tu conexión en Workbench usa otros valores, configura `BDIA_HOST`, `BDIA_PORT`, `BDIA_USER` o `BDIA_DB` en esa misma terminal antes de arrancar. El error `1045` indica que MySQL rechazó las credenciales.
+- **Puerto de la web.** Si `8082` está ocupado, añade `-PuertoWeb 8083` al comando y abre [RoutePulse en el puerto 8083](http://127.0.0.1:8083/). Este parámetro cambia el puerto al que se conecta el navegador. `BDIA_PORT` controla el puerto de MySQL.
+
+### Opcional: reproducir el lote de la demo
+
+Para ver **135 pedidos pendientes en España, Portugal y Andorra**, añade `-SincronizarDemo` al comando de arranque:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\iniciar-routepulse.ps1 -SolicitarClave -SincronizarDemo
+```
+
+El script comprueba que **Dataset inicial** contiene los 133 pedidos base y añade las dos altas de demostración que falten. Aplica la migración 08 si falta la tabla de referencias. Puedes repetir el comando sin duplicar los pedidos. Si hay pedidos ajenos a la demo o faltan pedidos del lote base, la sincronización se detiene antes de modificar los pedidos. Los scripts de instalación siguen cargando los 133 pedidos originales. Para trabajar con tus propios datos, usa el comando de arranque sin `-SincronizarDemo`.
+
+### Desarrollo del frontend
+
+Con la conexión a MySQL ya configurada y las dependencias Python instaladas, también puedes compilar y arrancar manualmente:
 
 ```powershell
 pnpm --dir frontend install --frozen-lockfile
@@ -121,11 +163,13 @@ pnpm --dir frontend build
 .\.venv\Scripts\python.exe webapp.py
 ```
 
-Abre [RoutePulse](http://localhost:8082). Para desarrollar la interfaz, deja `webapp.py` en marcha y ejecuta `pnpm --dir frontend dev` en otra terminal. Vite redirige `/api` al servidor local.
+Si MySQL requiere contraseña, la ejecución directa de `webapp.py` usa `BDIA_PASSWORD`. Para ver los cambios del frontend mientras editas, deja el servidor Python en el puerto `8082`, ejecuta `pnpm --dir frontend dev` en otra terminal y abre la URL que imprime Vite. Vite redirige `/api` al servidor Python.
+
+### Uso de la aplicación
 
 1. En **Planificar**, elige el escenario o pulsa **Importar pedidos** en la barra flotante de la esquina superior derecha del mapa. El panel de pedidos muestra el próximo límite de entrega y los vehículos disponibles. El lote usa todos los pedidos pendientes por defecto. La búsqueda y el filtro por país ayudan a localizarlos. Usa **Personalizar lote** para calcular un lote específico.
-2. Si quieres cambiar los ajustes, abre **Objetivo y vehículo**. En su ventana puedes ajustar también las **Opciones avanzadas**. Pulsa **Listo** para volver al lote. Después, pulsa **Calcular rutas** y revisa los pedidos cubiertos, los viajes, los camiones y el coste. Selecciona un viaje para ver sus paradas y horas previstas. El cálculo usa la matriz disponible en la base de datos. La línea discontinua del mapa representa la secuencia de paradas de forma esquemática.
-3. Guarda el resultado válido desde el panel de resultados y ábrelo desde **Planes**. El historial muestra la fecha y hora de generación, con los más recientes primero. Busca por número, escenario o método, o filtra por un intervalo de fechas. Pulsa **Ver plan** para abrir sus viajes, reproducirlos con la línea de tiempo al pie del mapa y comparar planes del mismo escenario y conjunto de pedidos. En pantallas estrechas, los botones al pie del mapa abren y cierran los paneles.
+2. Si quieres cambiar los ajustes, abre **Objetivo y vehículo**. Con **Menos camiones y entregas más tempranas**, primero se busca reducir la flota y después se intenta acortar el tiempo medio hasta la entrega con esa flota. En **Opciones avanzadas** puedes ajustar el tiempo de cálculo. Pulsa **Listo** y después **Calcular rutas**. La vista general muestra el orden de paradas. Selecciona un viaje para cargar su trazado por carretera y ver las horas previstas. Las marcas **P** y **D** indican respectivamente una pausa corta y un descanso diario. Su posición sobre la carretera es estimada y sirve para la simulación académica.
+3. Guarda el resultado válido desde el panel de resultados y ábrelo desde **Planes**. El historial muestra la fecha y hora de generación, con los más recientes primero. Busca por número, escenario o método, o filtra por un intervalo de fechas. Pulsa **Ver plan** para ver el conductor y la matrícula asignados, seguir el viaje con la línea de tiempo y consultar la velocidad estimada del segmento. Desde el detalle se puede comparar con otros planes del mismo lote o pulsar **Eliminar plan** y confirmar para borrar el plan y sus rutas y paradas. Los pedidos siguen en el escenario. En pantallas estrechas, los botones al pie del mapa abren y cierran los paneles.
 
 En **Pedidos** puedes importar un Excel con la plantilla o crear un pedido de forma manual. **Datos** incluye los catálogos de clientes, productos y destinos.
 

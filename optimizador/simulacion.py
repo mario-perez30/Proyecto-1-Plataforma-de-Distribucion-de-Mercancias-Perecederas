@@ -86,7 +86,8 @@ def trazados_de_viaje(conn, esc: Escenario, viaje: Viaje) -> list[list[list[floa
             for (a, pa), (b, pb) in zip(nodos, nodos[1:])]
 
 
-def _tramo_animado(trazado: list[list[float]] | None, a: list[float], b: list[float], horas: float) -> dict:
+def _tramo_animado(trazado: list[list[float]] | None, a: list[float], b: list[float], horas: float,
+                   *, ajustar_velocidad: bool = True) -> dict:
     """Puntos del tramo con la fracción de tiempo (tf) y de km (kf) en cada punto y la velocidad (v) de cada segmento.
 
     Las velocidades de OSRM se escalan para que el tramo dure exactamente las horas de la simulación.
@@ -96,7 +97,7 @@ def _tramo_animado(trazado: list[list[float]] | None, a: list[float], b: list[fl
         return {"p": [a, b], "tf": [0, 1], "kf": [0, 1], "v": [0.0]}
     tiempos = [(q[2] - p[2]) / q[3] for p, q in zip(trazado, trazado[1:])]
     total_t, total_km = sum(tiempos) or 1.0, trazado[-1][2] or 1.0
-    escala = total_t / horas if horas > 0 else 1.0
+    escala = total_t / horas if ajustar_velocidad and horas > 0 else 1.0
     tf, acum = [0.0], 0.0
     for t in tiempos:
         acum += t
@@ -107,7 +108,7 @@ def _tramo_animado(trazado: list[list[float]] | None, a: list[float], b: list[fl
 
 
 def datos_animacion(esc: Escenario, viaje: Viaje, ruta: dict, carga: dict[int, list[dict]],
-                    trazados: list | None = None) -> dict:
+                    trazados: list | None = None, *, solo_carretera: bool = False) -> dict:
     """Diccionario serializable a JSON con todo lo que necesita el componente de simulación."""
     alm = esc.almacen
     puntos = [[alm.lat, alm.lon]] + [[p.pedido.lat, p.pedido.lon] for p in viaje.paradas] + [[alm.lat, alm.lon]]
@@ -121,13 +122,18 @@ def datos_animacion(esc: Escenario, viaje: Viaje, ruta: dict, carga: dict[int, l
     trazados = trazados or [None] * len(km_tramos)
     tramos = []
     for i, h in enumerate(horas_tramo):
-        t = _tramo_animado(trazados[i], puntos[i], puntos[i + 1], h)
+        if solo_carretera and len(trazados[i] or []) < 2 and puntos[i] != puntos[i + 1]:
+            tramos.append(None)
+            continue
+        t = _tramo_animado(trazados[i], puntos[i], puntos[i + 1], h, ajustar_velocidad=not solo_carretera)
         if t["v"] == [0.0]:
             t["v"] = [round(km_tramos[i] / h, 1) if h > 0 else 0.0]
         tramos.append(t)
     return {
         "tramos": tramos,
         "carretera": any(trazados),
+        "carretera_completa": all(t is not None for t in tramos) if solo_carretera else all(
+            trazado or a == b for trazado, a, b in zip(trazados, puntos, puntos[1:])),
         "almacen": {"lat": alm.lat, "lon": alm.lon, "nombre": "Mataró"},
         "puntos": puntos,
         "km_tramos": km_tramos,

@@ -1,8 +1,9 @@
 import { Crosshair, Minus, Plus } from 'lucide-react'
 import L from 'leaflet'
 import { useEffect, useRef } from 'react'
-import type { Order, Point, Stop, Trip } from './types'
+import type { Order, Playback, Point, Stop, Trip } from './types'
 import { countries, numbers } from './types'
+import { onRoad, restEvents, restLabel, simulationTime } from './tripPlayback'
 import 'leaflet/dist/leaflet.css'
 
 const palette = ['#087f71', '#5266bd', '#ae6931', '#8661a8', '#277c99']
@@ -15,6 +16,7 @@ const point = (p: Point): L.LatLngTuple => [p.lat, p.lon]
 type Props = {
   orders: Order[]; depot?: Point; active?: Order; trips?: Trip[]; trip?: Trip
   onSelect: (id: number) => void; onTrip?: (id: number | undefined) => void; playback?: L.LatLngTuple | null; workbench?: boolean
+  road?: Playback; onRest?: (time: number) => void
 }
 
 function mapInsets(surface: HTMLDivElement, workbench: boolean): [L.PointTuple, L.PointTuple] {
@@ -35,14 +37,14 @@ function mapInsets(surface: HTMLDivElement, workbench: boolean): [L.PointTuple, 
   return [[left, top], [right, bottom]]
 }
 
-export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, playback, workbench = false}: Props) {
+export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, playback, workbench = false, road, onRest}: Props) {
   const target = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map>(null)
   const routes = useRef<L.LayerGroup>(null)
   const markers = useRef<L.LayerGroup>(null)
   const vehicle = useRef<L.CircleMarker | null>(null)
-  const callbacks = useRef({ onSelect, onTrip })
-  callbacks.current = { onSelect, onTrip }
+  const callbacks = useRef({ onSelect, onTrip, onRest })
+  callbacks.current = { onSelect, onTrip, onRest }
   const recolor = workbench ? nightCountries : countryColor
   const focus = useRef<(overview?: boolean) => void>(() => {})
   focus.current = (overview = false) => {
@@ -55,7 +57,8 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
       view.setView(view.unproject(view.project(point(active), zoom).subtract(offset), zoom), zoom, {animate: false})
       return
     }
-    const bounds = trip?.stops.length && depot && !overview ? L.latLngBounds([point(depot), ...trip.stops.map(point)]) : iberia
+    const bounds = trip?.stops.length && depot && !overview ? L.latLngBounds([point(depot), ...trip.stops.map(point),
+      ...(road?.tramos.flatMap(t => t?.p ?? []) ?? [])]) : iberia
     view.fitBounds(bounds, {paddingTopLeft, paddingBottomRight, maxZoom:9, animate:false})
   }
 
@@ -102,6 +105,16 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
         tooltip.textContent = `${first.stop.city} · ${group.map(({number}) => `parada ${number}`).join(', ')}`
         L.marker(point(first.stop), {icon, title: tooltip.textContent}).bindTooltip(tooltip).addTo(layer)
       }
+      if (road) for (const event of restEvents(road)) {
+        const sample = onRoad(road, event, event.f0)
+        if (!sample) continue
+        const daily = event.tipo === 'descanso'
+        const label = `${restLabel(event)} · ${simulationTime(event.inicio)} – ${simulationTime(event.fin)}`
+        const icon = L.divIcon({className: `rest-marker ${daily ? 'daily' : 'short'}`, html: daily ? 'D' : 'P',
+          iconSize: [23,23], iconAnchor: [11,11]})
+        L.marker(sample.position, {icon, title: label, alt: label}).bindTooltip(label)
+          .on('click', () => callbacks.current.onRest?.(event.inicio)).addTo(layer)
+      }
       return
     }
     const destinations = new Map<number, Order[]>()
@@ -115,7 +128,7 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
         weight: chosen ? 2 : 1.25, fillColor: recolor[stop.country] ?? recolor.ES, fillOpacity: 0.95})
         .bindTooltip(tooltip, {direction: 'top'}).on('click', () => callbacks.current.onSelect(stop.id)).addTo(layer)
     }
-  }, [orders, depot, active, trip, workbench, recolor])
+  }, [orders, depot, active, trip, workbench, recolor, road])
 
   useEffect(() => {
     routes.current?.clearLayers()
@@ -123,21 +136,25 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
     const layer = routes.current
     for (const [i, route] of trips.entries()) {
       if (trip && trip.id !== route.id) continue
-      const geometry = [point(depot), ...route.stops.map(point), point(depot)]
       const selected = trip?.id === route.id
       const colors = workbench ? nightRoutes : palette
       const color = colors[i % colors.length]
-      if (workbench && selected) L.polyline(geometry, {color, weight: 9, opacity: .2, interactive: false}).addTo(layer)
-      L.polyline(geometry, {color, weight: selected ? 4 : 2,
-        opacity: 0.85, dashArray: '6 5'})
-        .on('click', () => callbacks.current.onTrip?.(route.id)).addTo(layer)
+      if (selected) {
+        for (const segmento of road?.tramos ?? []) {
+          if (!segmento) continue
+          L.polyline(segmento.p, {color, weight: 4, opacity: .92, interactive: false}).addTo(layer)
+        }
+      } else {
+        L.polyline([point(depot), ...route.stops.map(point), point(depot)], {color, weight: 2, opacity: .85, dashArray: '6 5'})
+          .on('click', () => callbacks.current.onTrip?.(route.id)).addTo(layer)
+      }
     }
-  }, [depot, trips, trip, workbench])
+  }, [depot, trips, trip, workbench, road])
 
   const playbackVisible = Boolean(playback)
   useEffect(() => {
     focus.current()
-  }, [active, depot, trips, trip, playbackVisible])
+  }, [active, depot, trips, trip, playbackVisible, road])
 
   useEffect(() => {
     const view = map.current
@@ -166,7 +183,8 @@ export function MapView({orders, depot, active, trips, trip, onSelect, onTrip, p
         onClick={() => { if (trip) onTrip?.(undefined); else focus.current(true) }}><Crosshair size={17}/></button>
     </div>
     <div className="map-legend">
-      {trips?.length ? <span><i className="dash"/> Trazado esquemático entre paradas</span>
+      {trip ? <span><i/> {road?.carretera_completa ? 'Trazado por carretera' : road?.carretera ? 'Trazado parcial' : 'Viaje seleccionado'}</span>
+        : trips?.length ? <span><i className="dash"/> Vista general de paradas</span>
         : Object.entries(countries).filter(([id]) => shown.has(id)).map(([id, name]) =>
           <span key={id}><i style={{background: recolor[id]}}/>{name} <b>{numbers.format(shown.get(id)?.size ?? 0)}</b></span>)}
     </div>

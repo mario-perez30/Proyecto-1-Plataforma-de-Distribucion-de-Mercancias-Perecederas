@@ -17,7 +17,7 @@ export type Trip = {
 export type Draft = {
   draft: string; valid: boolean; algorithm: string; optimal: boolean; guarantee: string; road: boolean
   orders: number; covered: number; trucks: number; km: number; cost: number; external: number
-  investment: number; emissions: number; seconds: number; capacity: number; routes: Trip[]
+  investment: number; emissions: number; seconds: number; capacity: number; routes: Trip[]; deliveryMeanHours: number
   checks: { missing: number[]; duplicates: number[]; overloaded: number; early: number; late: number }
 }
 export type Saved = {
@@ -26,10 +26,12 @@ export type Saved = {
   date: string; cohort: string; late: number | null
 }
 export type Playback = {
-  inicio: number; fin: number; conductor: string; matricula: string; unidades: number; carretera: boolean
+  inicio: number; fin: number; conductor: string; matricula: string; unidades: number; carretera: boolean; carretera_completa: boolean
   puntos: [number, number][]
-  eventos: { inicio: number; fin: number; tipo: string; tramo: number; f0: number; f1: number }[]
+  tramos: ({p: [number, number][]; tf: number[]; v: number[]} | null)[]
+  eventos: DrivingEvent[]
 }
+export type DrivingEvent = { inicio: number; fin: number; tipo: string; tramo: number; f0: number; f1: number }
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch('/api' + url, init)
