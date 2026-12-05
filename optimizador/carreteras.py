@@ -21,6 +21,8 @@ import json
 import time
 import urllib.request
 
+from pymysql.err import ProgrammingError
+
 OSRM = "https://router.project-osrm.org"
 AGENTE = "BDIADelivery-prototipo-academico/0.1"
 BLOQUE = 40           # puntos por bloque en la API table (el servidor limita a 100)
@@ -28,9 +30,9 @@ PAUSA_S = 1.0         # pausa entre peticiones al servidor público
 ALMACEN = 0           # identificador del almacén principal en las tablas de carreteras
 
 
-def _get(url: str) -> dict:
+def _get(url: str, *, timeout: float = 60) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": AGENTE})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         datos = json.load(r)
     if datos.get("code") != "Ok":
         raise RuntimeError(f"OSRM respondió {datos.get('code')}: {datos.get('message', '')}")
@@ -54,7 +56,8 @@ def minutos_camion(km: float, minutos_coche: float, v_max: float = 90.0, factor:
 
 
 def calcular_matriz(puntos: dict[int, tuple[float, float]], v_max: float = 90.0,
-                    factor: float = 0.88) -> dict[tuple[int, int], tuple[float, float, float]]:
+                    factor: float = 0.88, *, faltantes: set[tuple[int, int]] | None = None,
+                    timeout: float = 60) -> dict[tuple[int, int], tuple[float, float, float]]:
     """Km, minutos de coche y minutos de camión entre todos los pares de puntos.
 
     puntos: {id: (lat, lon)} con id 0 = almacén e IdDestino para los destinos.
@@ -64,14 +67,19 @@ def calcular_matriz(puntos: dict[int, tuple[float, float]], v_max: float = 90.0,
     matriz: dict[tuple[int, int], tuple[float, float, float]] = {}
     for a in bloques:
         for b in bloques:
+            if faltantes is not None and not any((pa, pb) in faltantes for pa in a for pb in b):
+                continue
             todos = a + [x for x in b if x not in a]
             src = ";".join(str(todos.index(x)) for x in a)
             dst = ";".join(str(todos.index(x)) for x in b)
             url = (f"{OSRM}/table/v1/driving/{_coords([puntos[x] for x in todos])}"
                    f"?sources={src}&destinations={dst}&annotations=distance,duration")
-            r = _get(url)
+            r = _get(url, timeout=timeout)
             for i, pa in enumerate(a):
                 for j, pb in enumerate(b):
+                    if faltantes is not None and ((pa, pb) not in faltantes
+                                                  or r["distances"][i][j] is None or r["durations"][i][j] is None):
+                        continue
                     km = (r["distances"][i][j] or 0) / 1000
                     mc = (r["durations"][i][j] or 0) / 60
                     matriz[(pa, pb)] = (km, mc, minutos_camion(km, mc, v_max, factor))
@@ -79,31 +87,62 @@ def calcular_matriz(puntos: dict[int, tuple[float, float]], v_max: float = 90.0,
     return matriz
 
 
+def completar_matriz(conn, puntos: dict[int, tuple[float, float]]) -> None:
+    """Completa los tramos del lote y conserva la caché de otros escenarios."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT Clave, Valor FROM ParametrosSistema WHERE Clave IN "
+                    "('UsarCarreteras', 'VelocidadMaxCamionKmh', 'FactorVelocidadCamion')")
+        parametros = {fila["Clave"]: float(fila["Valor"]) for fila in cur.fetchall()}
+        if parametros.get("UsarCarreteras") != 1:
+            return
+        marcas = ", ".join(["%s"] * len(puntos))
+        try:
+            cur.execute(f"SELECT PuntoOrigen, PuntoDestino FROM TramosCarretera "
+                        f"WHERE PuntoOrigen IN ({marcas}) AND PuntoDestino IN ({marcas})", (*puntos, *puntos))
+        except ProgrammingError as error:
+            if error.args[0] == 1146:
+                return
+            raise
+        existentes = {(fila["PuntoOrigen"], fila["PuntoDestino"]) for fila in cur.fetchall()}
+    faltantes = {(a, b) for a in puntos for b in puntos if a != b} - existentes
+    if not faltantes:
+        return
+    # Libera la instantánea de lectura antes de consultar el servicio externo.
+    conn.rollback()
+    try:
+        matriz = calcular_matriz(puntos, parametros.get("VelocidadMaxCamionKmh", 90),
+                                 parametros.get("FactorVelocidadCamion", 0.88), faltantes=faltantes, timeout=8)
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError):
+        return
+    with conn.cursor() as cur:
+        cur.executemany("INSERT INTO TramosCarretera (PuntoOrigen, PuntoDestino, Km, MinutosCoche, MinutosCamion) "
+                        "VALUES (%s, %s, %s, %s, %s) ON DUPLICATE KEY UPDATE PuntoOrigen = PuntoOrigen",
+                        [(a, b, km, mc, mt) for (a, b), (km, mc, mt) in matriz.items()])
+    conn.commit()
+
+
 def trazado(origen: tuple[float, float], destino: tuple[float, float], v_max: float = 90.0,
-            factor: float = 0.88, km_min_segmento: float = 0.4) -> tuple[list[list[float]], float, float]:
+            factor: float = 0.88) -> tuple[list[list[float]], float, float]:
     """Trazado por carretera entre dos puntos.
 
     Devuelve ([[lat, lon, km_acumulado, km/h del camión], ...], km, minutos de camión).
-    Los segmentos de OSRM se agrupan hasta km_min_segmento para aligerar el dibujo.
+    Conserva los vértices para que el vehículo siga las curvas de la carretera.
     """
     url = (f"{OSRM}/route/v1/driving/{_coords([origen, destino])}"
            f"?overview=full&geometries=geojson&annotations=distance,duration")
-    r = _get(url)["routes"][0]
+    r = _get(url, timeout=12)["routes"][0]
     coords = r["geometry"]["coordinates"]
     ann = r["legs"][0]["annotation"]
+    if len(coords) < 2 or len(coords) != len(ann["distance"]) + 1 or len(ann["distance"]) != len(ann["duration"]):
+        raise ValueError("El trazado no coincide con las anotaciones de OSRM.")
     puntos = [[coords[0][1], coords[0][0], 0.0, 0.0]]
-    km_acum, minutos, d_bloque, t_bloque = 0.0, 0.0, 0.0, 0.0
+    km_acum, minutos = 0.0, 0.0
     for k, (d, t) in enumerate(zip(ann["distance"], ann["duration"])):
-        d_bloque += d / 1000
-        t_bloque += t / 3600
-        ultimo = k == len(ann["distance"]) - 1
-        if d_bloque >= km_min_segmento or ultimo:
-            v = velocidad_camion(d_bloque / t_bloque if t_bloque > 0 else v_max, v_max, factor)
-            km_acum += d_bloque
-            minutos += 60 * d_bloque / v
-            lon, lat = coords[k + 1]
-            puntos.append([round(lat, 5), round(lon, 5), round(km_acum, 3), round(v, 1)])
-            d_bloque = t_bloque = 0.0
+        v = velocidad_camion(d * 3.6 / t if t > 0 else v_max, v_max, factor)
+        km_acum += d / 1000
+        minutos += 60 * d / (1000 * v)
+        lon, lat = coords[k + 1]
+        puntos.append([lat, lon, round(km_acum, 6), round(v, 1)])
     return puntos, km_acum, minutos
 
 
@@ -111,7 +150,7 @@ def cargar_trazado(conn, a: int, b: int, pa: tuple[float, float], pb: tuple[floa
                    v_max: float = 90.0, factor: float = 0.88) -> list[list[float]] | None:
     """Trazado del tramo a -> b desde la caché GeometriaTramos o, si no está, desde OSRM.
 
-    Devuelve None si no hay conexión con OSRM (la simulación usa entonces la línea recta).
+    Devuelve None si no hay conexión con OSRM.
     """
     with conn.cursor() as cur:
         cur.execute("SELECT Puntos FROM GeometriaTramos WHERE PuntoOrigen = %s AND PuntoDestino = %s", (a, b))
@@ -120,10 +159,11 @@ def cargar_trazado(conn, a: int, b: int, pa: tuple[float, float], pb: tuple[floa
             return json.loads(fila["Puntos"])
         try:
             puntos, km, minutos = trazado(pa, pb, v_max, factor)
-        except Exception:  # noqa: BLE001 - sin red: se dibuja en línea recta
+        except (OSError, RuntimeError, ValueError, KeyError, IndexError):
             return None
         cur.execute("INSERT INTO GeometriaTramos (PuntoOrigen, PuntoDestino, Km, MinutosCamion, Puntos) "
-                    "VALUES (%s, %s, %s, %s, %s)", (a, b, round(km, 3), round(minutos, 2), json.dumps(puntos)))
+                    "VALUES (%s, %s, %s, %s, %s) ON DUPLICATE KEY UPDATE PuntoOrigen = PuntoOrigen",
+                    (a, b, round(km, 3), round(minutos, 2), json.dumps(puntos)))
     conn.commit()
     return puntos
 

@@ -10,6 +10,10 @@ venv/
 .ruff_cache/
 .pytest_cache/
 
+# Compilación de la interfaz web
+/frontend/node_modules/
+/frontend/dist/
+
 # Editores y sistema
 .vscode/
 .idea/

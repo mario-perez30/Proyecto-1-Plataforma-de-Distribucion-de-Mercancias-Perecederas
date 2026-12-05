@@ -37,11 +37,12 @@ def guardar_solucion(conn, esc: Escenario, sol: Solucion, notas: str = "") -> in
         cur.execute("SELECT IdConductor FROM Conductores WHERE Activo = 1 ORDER BY IdConductor")
         conductores = [r["IdConductor"] for r in cur.fetchall()]
         conductor_de = asignar_conductores(sol, conductores, esc.params.descanso_diario_h, esc.params)
+        parametros = {**sol.parametros_algoritmo, "entrega_media_h": sol.entrega_media_h}
 
         cur.execute(
             "INSERT INTO Planificaciones (IdEscenario, IdAlmacen, IdTipoVehiculo, Algoritmo, "
             "ParametrosAlgoritmo, TiempoCalculoSeg, Notas) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-            (esc.id, esc.almacen.id, esc.tipo.id, sol.algoritmo, json.dumps(sol.parametros_algoritmo),
+            (esc.id, esc.almacen.id, esc.tipo.id, sol.algoritmo, json.dumps(parametros),
              round(sol.tiempo_calculo_s, 3), notas[:500] or None))
         id_plan = cur.lastrowid
 

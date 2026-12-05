@@ -7,6 +7,7 @@ Aquí solo se añade lo que el tema no cubre y los componentes que se repiten en
 from __future__ import annotations
 
 from html import escape
+from pathlib import Path
 
 import altair as alt
 import streamlit as st
@@ -15,34 +16,24 @@ import streamlit as st
 # Colores. Cada uno tiene un único significado en toda la aplicación.
 # Paletas comprobadas para daltonismo (separación CVD >= 8) y contraste >= 3:1 sobre blanco.
 # ---------------------------------------------------------------------------
-TINTA = "#1C2321"
-TENUE = "#6B7570"
-LINEA = "#D6D8D1"
-FONDO = "#F5F5F2"
-PRINCIPAL = "#1F4E79"           # acciones, selección y ruta recorrida
-AMBAR_MARCA = "#F2B544"         # acento de marca: logotipo, página activa y subrayado de títulos (no es un dato)
+TENUE = "#64748B"
+PRINCIPAL = "#2563EB"
+FUENTE = "Inter, system-ui, sans-serif"
 
-PAISES = {"ES": "#2B6CB0", "PT": "#C05621", "AD": "#2F855A"}
+PAISES = {"ES": "#2563EB", "PT": "#059669", "AD": "#7C3AED"}
 NOMBRE_PAIS = {"ES": "España", "PT": "Portugal", "AD": "Andorra"}
-REGIMENES = {"Ambiente": "#B7791F", "Refrigerado": "#2B6CB0", "Congelado": "#6B46C1"}
-CAMIONES = {"12 t": "#2B6CB0", "18 t": "#C05621", "40 t": "#2F855A"}
+REGIMENES = {"Ambiente": "#B45309", "Refrigerado": "#2563EB", "Congelado": "#7C3AED"}
+CAMIONES = {"12 t": "#2563EB", "18 t": "#059669", "40 t": "#7C3AED"}
 
-ESTADO_OK = "#2F855A"
-ESTADO_AVISO = "#B7791F"
-ESTADO_CRITICO = "#B42318"
-
-FUENTE = "IBM Plex Sans, system-ui, sans-serif"
-MONO = "IBM Plex Mono, ui-monospace, monospace"
-
-# Paletas de superficie para cada tema. Los colores de dato (países, camiones...) son los mismos en los dos.
 PALETAS = {
-    "light": {"tinta": TINTA, "tenue": TENUE, "linea": LINEA, "superficie": "#FFFFFF", "superficie2": "#FAFAF8",
-              "rejilla": "#ECEDE8", "tag_fondo": "#E3ECF5", "tag_borde": "#C3D5E8", "acento": PRINCIPAL,
-              "sombra": "rgba(28,35,33,", "ok": ESTADO_OK, "aviso": ESTADO_AVISO, "critico": ESTADO_CRITICO},
-    "dark": {"tinta": "#E6E8E3", "tenue": "#9AA39E", "linea": "#343B38", "superficie": "#1E2321", "superficie2": "#242A28",
-             "rejilla": "#2C3230", "tag_fondo": "#1E3550", "tag_borde": "#2E4F73", "acento": "#9CC3EA",
-             "sombra": "rgba(0,0,0,", "ok": "#5FBF8A", "aviso": "#E0A84A", "critico": "#F07A6E"},
+    "light": {"tinta": "#0F172A", "tenue": TENUE, "linea": "#E2E8F0", "superficie": "#FFFFFF", "superficie2": "#F8FAFC",
+              "rejilla": "#E9EEF6", "tag_fondo": "#EFF5FF", "acento": PRINCIPAL, "sombra": "#0F172A09",
+              "ok": "#047857", "aviso": "#B45309", "critico": "#B91C1C"},
+    "dark": {"tinta": "#F1F5F9", "tenue": "#A0AFC4", "linea": "#263449", "superficie": "#111C2E", "superficie2": "#172439",
+             "rejilla": "#24324A", "tag_fondo": "#1A2F52", "acento": "#8DB4FF", "sombra": "#00000024",
+             "ok": "#52D1A5", "aviso": "#FDBA62", "critico": "#FB8B92"},
 }
+ESTILOS = Path(__file__).with_name("tema.css")
 
 
 def tema() -> str:
@@ -57,127 +48,15 @@ def paleta() -> dict:
     return PALETAS[tema()]
 
 
-def _css(p: dict) -> str:
-    """CSS común, con los colores del tema activo (claro u oscuro)."""
-    TINTA, TENUE, LINEA, SUP, SUP2 = p["tinta"], p["tenue"], p["linea"], p["superficie"], p["superficie2"]
-    TAG_FONDO, TAG_BORDE, ACENTO, SOMBRA = p["tag_fondo"], p["tag_borde"], p["acento"], p["sombra"]
-    ESTADO_OK, ESTADO_AVISO, ESTADO_CRITICO = p["ok"], p["aviso"], p["critico"]
-    AMBAR = AMBAR_MARCA
-    return f"""
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap');
-  .block-container {{ padding-top: 3.2rem; padding-bottom: 3rem; max-width: 1480px; }}
-  h1, h2, h3, h4 {{ letter-spacing: -0.01em; }}
-
-  /* Cabecera de página */
-  .cab {{ border-bottom: 1px solid {LINEA}; padding-bottom: .9rem; margin-bottom: 1.3rem;
-          display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }}
-  .cab .ruta {{ font-size: .72rem; color: {ACENTO}; margin-bottom: .3rem; text-transform: uppercase;
-                letter-spacing: .09em; font-weight: 600; }}
-  .cab h1 {{ font-size: 1.9rem; font-weight: 600; margin: 0; padding: 0; line-height: 1.2; }}
-  .cab h1::after {{ content: ""; display: block; width: 44px; height: 3px; background: {AMBAR};
-                   margin-top: .55rem; border-radius: 2px; }}
-  .cab p {{ margin: .35rem 0 0; color: {TENUE}; max-width: 760px; font-size: .95rem; }}
-  .cab .contexto {{ font-family: {MONO}; font-size: .78rem; color: {TENUE}; text-align: right; white-space: nowrap; }}
-
-  /* Fila de indicadores: una regleta con separadores, no tarjetas sueltas */
-  .ind {{ display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr));
-          border: 1px solid {LINEA}; border-radius: 4px; background: {SUP}; margin: .2rem 0 1.2rem; }}
-  .ind > div {{ padding: .7rem 1rem .75rem; border-left: 1px solid {LINEA}; min-width: 0; }}
-  .ind > div:first-child {{ border-left: 0; }}
-  .ind .l {{ font-size: .78rem; color: {TENUE}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-  .ind > div {{ border-top: 3px solid {ACENTO}; }}
-  .ind > div.ok {{ border-top-color: {ESTADO_OK}; }}
-  .ind > div.aviso {{ border-top-color: {ESTADO_AVISO}; }}
-  .ind > div.critico {{ border-top-color: {ESTADO_CRITICO}; }}
-  .ind .v {{ font-family: {MONO}; font-size: 1.55rem; font-weight: 500; color: {ACENTO}; margin-top: .2rem;
-             font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-  .ind .v small {{ font-size: .8rem; color: {TENUE}; margin-left: .25rem; font-weight: 400; }}
-  .ind .n {{ font-size: .78rem; color: {TENUE}; margin-top: .1rem; white-space: nowrap; overflow: hidden;
-             text-overflow: ellipsis; }}
-  .ind .n.ok {{ color: {ESTADO_OK}; }}
-  .ind .n.aviso {{ color: {ESTADO_AVISO}; }}
-  .ind .n.critico {{ color: {ESTADO_CRITICO}; }}
-
-  /* Títulos de bloque */
-  .sec {{ display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-          margin: .4rem 0 .5rem; }}
-  .sec h3 {{ font-size: 1.02rem; font-weight: 600; margin: 0; padding: 0 0 0 11px; border-left: 3px solid {AMBAR};
-            line-height: 1.15; }}
-  .sec span {{ font-size: .8rem; color: {TENUE}; }}
-
-  /* Leyenda con muestras de color */
-  .leyenda {{ display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: .8rem; color: {TENUE}; margin: .4rem 0; }}
-  .leyenda i {{ display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px;
-               vertical-align: -1px; }}
-
-  /* Marca de la barra lateral */
-  .pie {{ font-size: .75rem; color: #9FB3C8; line-height: 1.55; border-top: 1px solid rgba(255,255,255,.12);
-          padding-top: .8rem; }}
-  .pie .punto {{ display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #5FA37F;
-                 margin-right: 6px; vertical-align: 1px; }}
-
-  [data-testid="stMetric"] {{ background: {SUP}; border: 1px solid {LINEA}; border-radius: 4px; padding: 10px 14px; }}
-  [data-testid="stMetricValue"] {{ font-family: {MONO}; }}
-  [data-testid="stVerticalBlockBorderWrapper"] {{ background: {SUP}; }}
-  [data-testid="stSidebarNavSeparator"] {{ display: none; }}
-  iframe {{ border-radius: 4px; }}
-  /* Etiquetas de los filtros múltiples: neutras, no en rojo */
-  [data-baseweb="tag"] {{ background: {TAG_FONDO} !important; border: 1px solid {TAG_BORDE}; }}
-  [data-baseweb="tag"] span, [data-baseweb="tag"] svg {{ color: {ACENTO} !important; }}
-
-  /* Profundidad: superficies blancas que se separan del fondo con sombras cortas y suaves */
-  .ind, [data-testid="stMetric"], [data-testid="stDataFrame"], [data-testid="stVegaLiteChart"],
-  iframe, [data-testid="stVerticalBlockBorderWrapper"] {{
-      box-shadow: 0 1px 3px {SOMBRA}.08), 0 8px 22px {SOMBRA}.09); }}
-  .ind {{ border-color: {LINEA}; }}
-  .ind > div {{ transition: background .15s; }}
-  .ind > div:hover {{ background: {SUP2}; }}
-  [data-testid="stDataFrame"] {{ border-radius: 4px; background: {SUP}; }}
-  [data-testid="stVegaLiteChart"] {{ border-radius: 4px; overflow: hidden; }}
-  .cab {{ border-bottom: 0; box-shadow: 0 1px 0 {LINEA}, 0 2px 0 {SUP}; }}
-  /* Botones con volumen y respuesta al pulsar */
-  .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {{
-      box-shadow: 0 1px 0 rgba(255,255,255,.6) inset, 0 1px 2px {SOMBRA}.12), 0 2px 6px {SOMBRA}.06);
-      transition: box-shadow .15s, transform .05s; }}
-  .stButton > button:hover, .stFormSubmitButton > button:hover {{
-      box-shadow: 0 1px 0 rgba(255,255,255,.6) inset, 0 2px 4px {SOMBRA}.14), 0 6px 14px {SOMBRA}.08); }}
-  .stButton > button:active, .stFormSubmitButton > button:active {{ transform: translateY(1px);
-      box-shadow: 0 1px 2px {SOMBRA}.12) inset; }}
-  /* Campos de formulario ligeramente hundidos */
-  [data-baseweb="select"] > div, [data-baseweb="input"], [data-baseweb="textarea"] {{
-      box-shadow: inset 0 1px 2px {SOMBRA}.06); }}
-  /* Barra lateral separada del contenido */
-  [data-testid="stSidebar"] {{ box-shadow: 4px 0 18px {SOMBRA}.12); }}
-  [data-testid="stSidebarNav"] a {{ border-left: 3px solid transparent; border-radius: 0 4px 4px 0; }}
-  [data-testid="stSidebarNav"] a:hover {{ background: rgba(255,255,255,.06) !important; }}
-  [data-testid="stSidebarNav"] a[aria-current="page"] {{ background: rgba(255,255,255,.11) !important;
-      border-left-color: {AMBAR}; }}
-  [data-testid="stSidebarNav"] a[aria-current="page"] span {{ color: #FFFFFF; }}
-  [data-testid="stNavSectionHeader"] {{ text-transform: uppercase; letter-spacing: .08em; font-size: .7rem !important;
-      color: #8FA8C2 !important; font-weight: 600; }}
-  [data-testid="stSidebarHeader"] button, [data-testid="stSidebarCollapseButton"] button {{ color: #A9BCD0; }}
-  /* Icono de apariencia (claro / oscuro): discreto, fijo arriba a la derecha */
-  .st-key-selector_tema {{ position: fixed; top: .5rem; right: 3.4rem; z-index: 999991; width: auto; }}
-  .st-key-selector_tema [data-testid="stPopover"] > div > button,
-  .st-key-selector_tema [data-testid="stPopoverButton"] {{ border: 0; background: transparent; box-shadow: none !important;
-      color: {TENUE}; padding: 4px 6px; min-height: 0; }}
-  .st-key-selector_tema [data-testid="stPopoverButton"]:hover {{ color: {TINTA}; background: {SUP2}; }}
-  .st-key-selector_tema [data-testid="stIconMaterial"] {{ font-size: 1.25rem; }}
-  .st-key-selector_tema [data-testid="stPopoverButton"] > div > div[aria-hidden="true"] {{ display: none; }}
-  /* Opciones del menú: lista sencilla, sin aspecto de botón */
-  .st-key-tema_Light button, .st-key-tema_Dark button {{
-      justify-content: flex-start; padding: 7px 10px; border: 0; box-shadow: none !important; border-radius: 4px; }}
-  .st-key-tema_Light button:hover, .st-key-tema_Dark button:hover {{ background: {SUP2}; }}
-  .st-key-tema_Light, .st-key-tema_Dark {{ margin: -4px 0; }}
-  /* Pestañas */
-  [data-baseweb="tab-list"] {{ box-shadow: inset 0 -1px 0 {LINEA}; }}
-</style>
-"""
-
-
 def aplicar_estilo() -> None:
-    st.html(_css(paleta()))
+    p = paleta()
+    variables = {
+        "scheme": tema(), "ink": p["tinta"], "muted": p["tenue"], "line": p["linea"], "surface": p["superficie"],
+        "soft": p["superficie2"], "tag": p["tag_fondo"], "accent": p["acento"], "shadow": p["sombra"],
+        "ok": p["ok"], "warn": p["aviso"], "error": p["critico"],
+    }
+    css = "".join(f"--rp-{nombre}:{valor};" for nombre, valor in variables.items())
+    st.html(f"<style>:root{{{css}}}\n{ESTILOS.read_text(encoding='utf-8')}</style>")
 
 
 def cabecera(seccion: str, titulo: str, descripcion: str = "", contexto: str = "") -> None:
@@ -188,26 +67,34 @@ def cabecera(seccion: str, titulo: str, descripcion: str = "", contexto: str = "
         <div class="contexto">{escape(contexto)}</div></div>""")
 
 
-def indicadores(items: list[tuple]) -> None:
-    """Regleta de indicadores. Cada item: (etiqueta, valor[, nota[, tono]]) con tono '', 'ok', 'aviso' o 'critico'.
+def indicadores(items: list[tuple], *, iconos: tuple[str, ...] = ()) -> None:
+    """Tarjetas de indicadores. Cada item: (etiqueta, valor[, nota[, tono]]) con tono '', 'ok', 'aviso' o 'critico'.
 
     El valor puede llevar unidad separada con '|': "22|camiones".
     """
     celdas = []
-    for it in items:
+    for i, it in enumerate(items):
         etiqueta, valor = it[0], str(it[1])
         nota = it[2] if len(it) > 2 else ""
         tono = it[3] if len(it) > 3 else ""
         num, _, unidad = valor.partition("|")
         html_unidad = "<small>" + escape(unidad) + "</small>" if unidad else ""
         html_nota = "<div class='n " + tono + "'>" + escape(nota) + "</div>" if nota else ""
-        celdas.append(f"<div class='{tono}'><div class='l'>{escape(etiqueta)}</div>"
+        icono = f"<span class='rp-icon' aria-hidden='true'>{escape(iconos[i])}</span>" if i < len(iconos) else ""
+        celdas.append(f"<div class='{tono}'>{icono}<div class='l'>{escape(etiqueta)}</div>"
                       f"<div class='v'>{escape(num)}{html_unidad}</div>{html_nota}</div>")
-    st.html(f"<div class='ind' style='--n:{len(items)}'>{''.join(celdas)}</div>")
+    clase = "ind ind--inicio" if iconos else "ind"
+    st.html(f"<div class='{clase}' style='--n:{len(items)}'>{''.join(celdas)}</div>")
 
 
 def seccion(titulo: str, nota: str = "") -> None:
     st.html(f"<div class='sec'><h3>{escape(titulo)}</h3><span>{escape(nota)}</span></div>")
+
+
+def pasos(etapas: tuple[str, ...], actual: int, *, salida=st) -> None:
+    items = [f'<span{" aria-current=step" if n == actual else ""}>{escape(etapa)}</span>'
+             for n, etapa in enumerate(etapas, start=1)]
+    salida.html(f'<div class="rp-pasos" aria-label="Progreso">{"".join(items)}</div>')
 
 
 def leyenda(colores: dict[str, str]) -> None:

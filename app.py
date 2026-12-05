@@ -3,7 +3,7 @@
 Ejecutar con:  .venv/Scripts/streamlit run app.py
 
 Menú lateral, por secciones:
-    Operación      Resumen, Mapa de la red y Simulación (el camión se mueve por el mapa con su conductor,
+    Operación      Inicio, Mapa de la red y Simulación (el camión se mueve por el mapa con su conductor,
                    carga, velocidad, pausas y descansos).
     Planificación  Planificar rutas con uno de los cinco algoritmos y Comparar escenarios guardados.
     Datos          Pedidos, Nuevo pedido, Productos y destinos, Flota y conductores.
@@ -15,23 +15,28 @@ El tema (colores, tipografía) está en .streamlit/config.toml y los componentes
 from __future__ import annotations
 
 import json
+from collections import Counter
+from contextlib import closing
 from datetime import date, datetime, time, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
+from pymysql import MySQLError
 
 from interfaz.estilo import (paleta, tema, CAMIONES, NOMBRE_PAIS, PAISES, PRINCIPAL, REGIMENES, TENUE, aplicar_estilo, cabecera,
-                             ETIQUETA_MILES, euros, euros_corto, indicadores, leyenda, miles, mostrar, seccion)
+                             ETIQUETA_MILES, euros, euros_corto, indicadores, leyenda, miles, mostrar, pasos, seccion)
 from optimizador.datos import cargar_escenario, conectar, listar_escenarios, listar_tipos_vehiculo
+from optimizador.importacion_pedidos import (MAX_LINEAS_ARCHIVO, MAX_MB, MAX_PEDIDOS, importar_pedidos,
+                                             leer_plantilla, validar_catalogo)
 from optimizador.persistencia import guardar_solucion
 from optimizador.planificador import planificar
 from optimizador.simulacion import cargar_rutas, carga_de_pedidos, datos_animacion, trazados_de_viaje, viaje_de_ruta
 
-st.set_page_config(page_title="IA DELIVERY · Planificación de reparto", page_icon=":material/local_shipping:",
-                   layout="wide")
+st.set_page_config(page_title="RoutePulse · IA DELIVERY SL", page_icon=":material/route:", layout="wide")
 aplicar_estilo()
 
 CARPETA = Path(__file__).parent / "interfaz"
@@ -112,9 +117,26 @@ def etiqueta_plan(fila) -> str:
     return f"Plan {fila['Plan']} · {fila['Algoritmo']} · {corto(fila['Camion'])} · {fila['NumCamiones']} camiones"
 
 
-def abrir_simulacion(id_plan: int) -> None:
+def abrir_simulacion(id_plan: int, id_ruta: int | None = None) -> None:
     st.session_state["plan"] = int(id_plan)
+    st.session_state["ruta_simulacion"] = (int(id_plan), id_ruta)
     st.switch_page(P_SIMULACION)
+
+
+def acciones_viaje(id_plan: int, *, origen: str) -> None:
+    viajes = consulta("SELECT IdRuta, NumCamion, NumViaje FROM Rutas WHERE IdPlanificacion = %s "
+                      "ORDER BY NumCamion, NumViaje", (id_plan,))
+    if viajes.empty:
+        return
+    etiquetas = {int(r.IdRuta): f"Camión {r.NumCamion} · viaje {r.NumViaje}" for r in viajes.itertuples()}
+    a, b, c = st.columns([3, 2, 2], vertical_alignment="bottom")
+    ruta = a.selectbox("Viaje", list(etiquetas), format_func=etiquetas.__getitem__, key=f"viaje_{origen}_{id_plan}")
+    if b.button("Ver viaje en el mapa", icon=":material/map:", width="stretch", key=f"mapa_{origen}"):
+        st.session_state["plan"] = id_plan
+        st.session_state["ruta_mapa"] = (id_plan, ruta)
+        st.switch_page(P_MAPA)
+    if c.button("Simular viaje", icon=":material/play_circle:", width="stretch", key=f"simular_{origen}"):
+        abrir_simulacion(id_plan, ruta)
 
 
 def tabla(df: pd.DataFrame, **kw) -> None:
@@ -141,14 +163,25 @@ except Exception as e:  # noqa: BLE001 - se muestra cualquier fallo de conexión
 # ---------------------------------------------------------------------------
 # Mapa de la red (destinos con pedidos y rutas de una planificación)
 # ---------------------------------------------------------------------------
-def datos_red(id_plan: int | None, con_resto: bool, id_escenario: int | None = None) -> dict:
+def datos_red(id_plan: int | None, con_resto: bool, id_escenario: int | None = None, *, pendientes: bool = False,
+              ids_pedidos: tuple[int, ...] | None = None) -> dict:
     """JSON para interfaz/red.html: almacén, destinos con pedidos y, si hay plan, sus rutas."""
     alm = consulta("SELECT Latitud, Longitud FROM Almacenes WHERE EsPrincipal = 1").iloc[0]
-    filtro = "WHERE p.IdEscenario = %s" if id_escenario else ""
+    condiciones = []
+    params = ()
+    if id_escenario is not None:
+        condiciones.append("p.IdEscenario = %s")
+        params += (id_escenario,)
+    if pendientes:
+        condiciones.append("p.Estado = 'Pendiente'")
+    if ids_pedidos is not None:
+        marcas = ", ".join(["%s"] * len(ids_pedidos))
+        condiciones.append(f"p.IdPedido IN ({marcas})" if ids_pedidos else "1 = 0")
+        params += ids_pedidos
+    filtro = "WHERE " + " AND ".join(condiciones) if condiciones else ""
     dest = consulta("SELECT d.IdDestino, d.Ciudad, d.IdPais, d.Latitud, d.Longitud, COUNT(*) AS Pedidos, "
                     "SUM(p.UnidadesTotales) AS Unidades FROM Pedidos p JOIN Destinos d ON d.IdDestino = p.IdDestino "
-                    f"{filtro} GROUP BY d.IdDestino, d.Ciudad, d.IdPais, d.Latitud, d.Longitud",
-                    (id_escenario,) if id_escenario else ())
+                    f"{filtro} GROUP BY d.IdDestino, d.Ciudad, d.IdPais, d.Latitud, d.Longitud", params)
     datos = {
         "almacen": {"lat": float(alm["Latitud"]), "lon": float(alm["Longitud"])},
         "destinos": [{"id": int(r.IdDestino), "ciudad": r.Ciudad, "pais": r.IdPais, "lat": float(r.Latitud),
@@ -165,8 +198,10 @@ def datos_red(id_plan: int | None, con_resto: bool, id_escenario: int | None = N
 
     rutas = consulta("SELECT IdRuta, NumCamion, NumViaje, KmTotales, UnidadesCargadas FROM Rutas "
                      "WHERE IdPlanificacion = %s ORDER BY NumCamion, NumViaje", (id_plan,))
-    paradas = consulta("SELECT p.IdRuta, p.Orden, p.IdDestino, d.Ciudad, d.Latitud, d.Longitud FROM ParadasRuta p "
+    paradas = consulta("SELECT p.IdRuta, p.Orden, p.IdPedido, p.IdDestino, p.LlegadaPrevista, o.FechaLimiteEntrega, "
+                       "d.Ciudad, d.Latitud, d.Longitud FROM ParadasRuta p "
                        "JOIN Rutas r ON r.IdRuta = p.IdRuta JOIN Destinos d ON d.IdDestino = p.IdDestino "
+                       "JOIN Pedidos o ON o.IdPedido = p.IdPedido "
                        "WHERE r.IdPlanificacion = %s ORDER BY p.IdRuta, p.Orden", (id_plan,))
     # Trazados por carretera ya guardados (los que ha pedido la simulación); el resto, en línea recta
     geo = {}
@@ -184,20 +219,24 @@ def datos_red(id_plan: int | None, con_resto: bool, id_escenario: int | None = N
             tramo = geo.get((ia, ib))
             puntos = [[q[0], q[1]] for q in tramo[::3]] + [[tramo[-1][0], tramo[-1][1]]] if tramo else [list(pa), list(pb)]
             linea.extend(puntos)
+        itinerario = [{"pedido": int(x.IdPedido), "ciudad": x.Ciudad, "llegada": x.LlegadaPrevista.strftime("%d/%m %H:%M"),
+                       "margen_min": (x.FechaLimiteEntrega - x.LlegadaPrevista).total_seconds() / 60
+                       if pd.notna(x.FechaLimiteEntrega) else None} for x in ps.itertuples()]
         datos["rutas"].append({"id": int(r.IdRuta), "camion": int(r.NumCamion), "viaje": int(r.NumViaje),
                                "km": float(r.KmTotales), "unidades": int(r.UnidadesCargadas),
-                               "paradas": ps["Ciudad"].tolist(), "trazado": linea})
+                               "paradas": itinerario, "trazado": linea})
     return datos
 
 
 def plantilla(ruta: Path, datos: dict) -> str:
     """HTML de un mapa con sus datos incrustados; con el tema oscuro, el cuerpo lleva la clase 'oscuro'."""
-    html = ruta.read_text(encoding="utf-8").replace("/*__DATOS__*/null", json.dumps(datos, ensure_ascii=False))
+    contenido = json.dumps(datos, ensure_ascii=False).replace("<", "\\u003c")
+    html = ruta.read_text(encoding="utf-8").replace("/*__DATOS__*/null", contenido)
     return html.replace("<body>", '<body class="oscuro">', 1) if tema() == "dark" else html
 
 
-def mapa_red(datos: dict, alto: int, titulo: str = "", subtitulo: str = "") -> None:
-    datos = {**datos, "titulo": titulo, "subtitulo": subtitulo}
+def mapa_red(datos: dict, alto: int, titulo: str = "", subtitulo: str = "", *, inicio: bool = False) -> None:
+    datos = {**datos, "titulo": titulo, "subtitulo": subtitulo, "inicio": inicio}
     html = plantilla(PLANTILLA_RED, datos)
     components.html(html, height=alto, scrolling=False)
 
@@ -205,63 +244,46 @@ def mapa_red(datos: dict, alto: int, titulo: str = "", subtitulo: str = "") -> N
 # ---------------------------------------------------------------------------
 # Resumen
 # ---------------------------------------------------------------------------
-def pagina_resumen() -> None:
-    ped = consulta("SELECT p.IdPedido, p.Estado, p.UnidadesTotales, p.ImporteTotal, p.FechaListoEnvio, "
-                   "p.FechaLimiteEntrega, p.HorasDisponiblesReparto, d.Ciudad, d.IdPais, c.Nombre AS Cliente "
-                   "FROM Pedidos p JOIN Destinos d ON d.IdDestino = p.IdDestino "
-                   "JOIN Clientes c ON c.IdCliente = p.IdCliente")
-    flota = consulta("SELECT Estado, COUNT(*) AS N FROM Vehiculos GROUP BY Estado")
-    planes = resumen_planes()
-    pend = ped[ped["Estado"] == "Pendiente"]
-    cabecera("Operación", "Resumen",
-             "Pedidos que esperan salir de Mataró, su plazo de entrega y el estado de la flota.",
-             f"Datos a {date.today():%d/%m/%Y}")
+def pagina_inicio() -> None:
+    pendientes = consulta("SELECT p.IdPedido, p.IdDestino, p.UnidadesTotales, p.FechaLimiteEntrega, "
+                          "d.Ciudad, d.IdPais, c.Nombre AS Cliente FROM Pedidos p "
+                          "JOIN Destinos d ON d.IdDestino = p.IdDestino JOIN Clientes c ON c.IdCliente = p.IdCliente "
+                          "WHERE p.Estado = 'Pendiente' ORDER BY p.FechaLimiteEntrega IS NULL, p.FechaLimiteEntrega, p.IdPedido")
+    flota = consulta("SELECT COUNT(*) AS Total, SUM(Estado = 'Disponible') AS Disponibles FROM Vehiculos").iloc[0]
+    red = datos_red(None, False, pendientes=True)
+    ahora = datetime.now()
+    limite = pendientes["FechaLimiteEntrega"].min() if not pendientes.empty else None
+    horas = (limite - ahora).total_seconds() / 3600 if pd.notna(limite) else None
 
-    limite = pend["FechaLimiteEntrega"].min() if len(pend) else None
-    disponibles = int(flota.loc[flota["Estado"] == "Disponible", "N"].sum()) if not flota.empty else 0
-    mejor = planes.loc[planes["NumCamiones"].idxmin()] if not planes.empty else None
-    dias = (limite - datetime.now()).days if limite is not None else None
+    with st.container(key="inicio_cab"):
+        titulo, fecha, accion = st.columns([6, 1.25, 1.6], vertical_alignment="bottom")
+        with titulo:
+            cabecera("Operación de reparto", "Centro de operaciones",
+                     "Desde Mataró a España, Portugal y Andorra.")
+        with fecha:
+            st.html(f'<div class="rp-fecha">{ahora:%d/%m/%Y}</div>')
+        if accion.button("Planificar rutas", type="primary", icon=":material/route:", key="inicio_planificar", width="stretch"):
+            st.switch_page(P_PLANIFICAR)
+
+    disponibles = int(flota["Disponibles"]) if pd.notna(flota["Disponibles"]) else 0
     indicadores([
-        ("Pedidos pendientes", miles(len(pend)), f"de {miles(len(ped))} registrados"),
-        ("Unidades a repartir", miles(pend["UnidadesTotales"].sum())),
-        ("Importe pendiente", euros_corto(float(pend["ImporteTotal"].sum()))),
-        ("Primer límite de entrega", f"{limite:%d/%m}" if limite is not None else "—",
-         (f"a las {limite:%H:%M} · en {dias} días" if dias >= 0 else "vencido") if dias is not None else "",
-         "critico" if dias is not None and dias < 2 else "aviso" if dias is not None and dias < 4 else ""),
-        ("Camiones disponibles", f"{disponibles}|de {int(flota['N'].sum()) if not flota.empty else 0}"),
-        ("Flota mínima calculada", f"{int(mejor['NumCamiones'])}|camiones" if mejor is not None else "—",
-         f"plan {mejor['Plan']} · {corto(mejor['Camion'])}" if mejor is not None else "sin planificaciones"),
-    ])
+        ("Pedidos pendientes", miles(len(pendientes)), "Listos para planificar"),
+        ("Destinos activos", miles(len(red["destinos"])), "En la red de reparto"),
+        ("Próximo límite de entrega", f"{limite:%d/%m %H:%M}" if pd.notna(limite) else "—",
+         "Vencido" if horas is not None and horas < 0 else f"En {miles(horas, 1)} h" if horas is not None else "",
+         "critico" if horas is not None and horas < 0 else "aviso" if horas is not None and horas < 24 else ""),
+        ("Vehículos disponibles", miles(disponibles), f"de {miles(int(flota['Total']))} vehículos"),
+    ], iconos=("inventory_2", "location_on", "schedule", "local_shipping"))
 
-    izq, der = st.columns([3, 2], gap="large")
-    with izq:
-        seccion("Destinos con pedidos", "Tamaño del punto: unidades pedidas")
-        mapa_red(datos_red(None, False), 520)
-    with der:
-        seccion("Menos margen para entregar", "Los 10 más urgentes")
-        urg = pend.sort_values(["FechaLimiteEntrega", "IdPedido"]).head(10)
-        tabla(urg[["IdPedido", "Ciudad", "IdPais", "FechaLimiteEntrega", "HorasDisponiblesReparto"]],
-              height=388, column_config={
-                  "IdPedido": st.column_config.NumberColumn("Pedido", format="%d"),
-                  "IdPais": st.column_config.TextColumn("País", width="small"),
-                  "UnidadesTotales": st.column_config.NumberColumn("Uds", format="localized"),
-                  "FechaLimiteEntrega": st.column_config.DatetimeColumn("Límite", format=FORMATO_FECHA),
-                  "HorasDisponiblesReparto": st.column_config.ProgressColumn(
-                      "Horas de reparto", format="%d h", min_value=0, max_value=168, color=PRINCIPAL),
-              })
-        seccion("Unidades por país")
-        por_pais = pend.groupby("IdPais").agg(Pedidos=("IdPedido", "count"), Unidades=("UnidadesTotales", "sum")) \
-                       .reset_index()
-        por_pais["País"] = por_pais["IdPais"].map(NOMBRE_PAIS)
-        barras = alt.Chart(por_pais).mark_bar(cornerRadiusEnd=3, height=16).encode(
-            x=alt.X("Unidades:Q", title="Unidades", axis=alt.Axis(labelExpr=ETIQUETA_MILES, tickCount=4)),
-            y=alt.Y("País:N", title=None, sort="-x"),
-            color=alt.Color("IdPais:N", scale=alt.Scale(domain=list(PAISES), range=list(PAISES.values())), legend=None),
-            tooltip=[alt.Tooltip("País:N"), alt.Tooltip("Pedidos:Q"), alt.Tooltip("Unidades:Q", format=",.0f")])
-        texto = barras.mark_text(align="left", dx=5, color=TENUE, fontSize=11).encode(
-            text=alt.Text("Pedidos:Q", format="d"), color=alt.value(TENUE))
-        mostrar(barras + texto, 110)
-        st.caption("La cifra junto a cada barra es el número de pedidos.")
+    red["pedidos"] = [
+        {"id": int(p.IdPedido), "destino": int(p.IdDestino), "ciudad": p.Ciudad,
+         "cliente": p.Cliente, "pais": p.IdPais, "unidades": int(p.UnidadesTotales),
+         "limite": p.FechaLimiteEntrega.strftime("%d/%m %H:%M") if pd.notna(p.FechaLimiteEntrega) else "Sin límite",
+         "horas": (p.FechaLimiteEntrega - ahora).total_seconds() / 3600 if pd.notna(p.FechaLimiteEntrega) else None}
+        for p in pendientes.itertuples()
+    ]
+    mapa_red(red, 570, inicio=True)
+    st.page_link(P_PEDIDOS, label="Ver todos los pedidos", icon=":material/arrow_forward:")
 
 
 # ---------------------------------------------------------------------------
@@ -273,7 +295,7 @@ def pagina_mapa() -> None:
              "Haz clic en una ruta de la lista para resaltarla.")
     planes = resumen_planes()
     c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
-    opciones = [None] + planes["Plan"].tolist()
+    opciones = [None] + (planes["Plan"].tolist() if not planes.empty else [])
     previo = st.session_state.get("plan")
     defecto = opciones.index(previo) if previo is not None and previo in opciones else (1 if len(opciones) > 1 else 0)
     id_plan = c1.selectbox("Planificación", opciones, index=defecto,
@@ -286,6 +308,9 @@ def pagina_mapa() -> None:
     st.session_state["plan"] = id_plan
     fila = planes[planes["Plan"] == id_plan].iloc[0]
     datos = datos_red(int(id_plan), con_resto, int(fila["IdEscenario"]))
+    plan_enfocado, ruta_enfocada = st.session_state.get("ruta_mapa", (None, None))
+    if plan_enfocado == id_plan:
+        datos["ruta_enfocada"] = ruta_enfocada
     mapa_red(datos, 640, f"{len(datos['rutas'])} viajes · {fila['NumCamiones']} camiones",
              f"{corto(fila['Camion'])} · {miles(fila['Km'])} km · {euros(fila['CosteTotal'])}")
     st.caption("Los tramos que ya se han reproducido en la simulación se dibujan por carretera; "
@@ -313,6 +338,12 @@ def pagina_simulacion() -> None:
 
     with st.spinner("Cargando rutas…"):
         esc, km, rutas = rutas_de_planificacion(int(id_plan))
+    if not rutas:
+        st.info("Esta planificación no tiene viajes guardados.")
+        return
+    plan_enfocado, ruta_enfocada = st.session_state.get("ruta_simulacion", (None, None))
+    ruta_enfocada = ruta_enfocada if plan_enfocado == id_plan else None
+    defecto_ruta = next((i for i, r in enumerate(rutas) if r["IdRuta"] == ruta_enfocada), 0)
 
     lista = pd.DataFrame([{
         "Camión": r["NumCamion"], "Viaje": r["NumViaje"], "Matrícula": r["Matricula"] or "—",
@@ -324,14 +355,14 @@ def pagina_simulacion() -> None:
 
     seccion("Viajes de la planificación", "Selecciona una fila para reproducirla")
     sel = st.dataframe(lista, hide_index=True, use_container_width=True, height=212, on_select="rerun",
-                       selection_mode="single-row", key=f"rutas_{id_plan}", column_config={
+                       selection_mode="single-row", key=f"rutas_{id_plan}_{ruta_enfocada}", column_config={
                            "Unidades": st.column_config.NumberColumn(format="localized"),
                            "Km": st.column_config.NumberColumn(format="localized"),
                            "Salida": st.column_config.DatetimeColumn(format=FORMATO_FECHA),
                            "Regreso": st.column_config.DatetimeColumn(format=FORMATO_FECHA),
                            "Ruta": st.column_config.TextColumn(width="large"),
                        })
-    fila = sel.selection.rows[0] if sel.selection.rows else 0
+    fila = sel.selection.rows[0] if sel.selection.rows else defecto_ruta
     ruta = rutas[fila]
 
     viaje = viaje_de_ruta(esc, km, ruta)
@@ -345,7 +376,7 @@ def pagina_simulacion() -> None:
     html = plantilla(PLANTILLA_SIMULACION, datos)
     seccion(f"Camión {ruta['NumCamion']} · viaje {ruta['NumViaje']}",
             f"{viaje.salida:%d/%m %H:%M} – {viaje.regreso:%d/%m %H:%M}")
-    components.html(html, height=548, scrolling=False)
+    components.html(html, height=554, scrolling=True)
 
     pausas = sum(1 for e in viaje.eventos if e["tipo"] == "pausa")
     descansos = sum(1 for e in viaje.eventos if e["tipo"] == "descanso")
@@ -386,47 +417,113 @@ def pagina_simulacion() -> None:
 # ---------------------------------------------------------------------------
 def pagina_planificar() -> None:
     cabecera("Planificación", "Planificar rutas",
-             "Calcula las rutas, los viajes de cada camión y la flota propia mínima para un escenario de pedidos.")
-    with st.container(border=True):
-        c1, c2, c3, c4 = st.columns([2, 3, 3, 1])
-        esc_sel = c1.selectbox("Escenario", ESCENARIOS,
-                               format_func=lambda e: f"{e['Nombre']} · {e['Pedidos']} pedidos")
-        tipo_sel = c2.selectbox("Camión (flota homogénea)", TIPOS,
-                                format_func=lambda t: f"{corto(t['TipoVehiculo'])} · {miles(t['CapacidadUnidades'])} uds"
-                                                      f" · {miles(float(t['CosteTotalKm']), 2)} €/km")
-        alg_nombre = c3.selectbox("Algoritmo", list(ALGORITMOS))
-        segundos = c4.number_input("Segundos", 5, 300, 60, help="Tiempo máximo de búsqueda (aproximado). "
-                                   "Con OR-Tools, por cada grupo de pedidos listos a la vez. "
-                                   "Con el tráiler de 40 t, más tiempo puede dar un resultado mejor.")
-        extra = 0
-        if ALGORITMOS[alg_nombre] == "flota":
-            extra = st.number_input("Camiones de más, para entregar antes", 0, 10, 0,
-                                    help="Después de buscar la flota mínima, se añaden estos camiones y se reparten "
-                                         "los mismos viajes para que los pedidos lleguen antes. El coste no cambia.")
-        b1, b2 = st.columns([1, 4], vertical_alignment="center")
-        calcular = b1.button("Calcular rutas", type="primary", icon=":material/route:", use_container_width=True)
-        guardar = b2.checkbox("Guardar la planificación (necesario para verla en el mapa y en la simulación)", value=True)
+             "Elige los pedidos que salen de Mataró. El planificador decide qué entregas pueden compartir viaje.")
+    if not ESCENARIOS or not TIPOS:
+        st.info("Hace falta un escenario y un tipo de camión para planificar rutas.")
+        return
+    barra_pasos = st.empty()
+    etapas = ("Lote y objetivo", "Resultado", "Guardar y simular")
+    resultado = st.session_state.get("resultado_reparto")
+    etapa = 3 if resultado and resultado[2] else (2 if resultado else 1)
+    pasos(etapas, etapa, salida=barra_pasos)
+    controles, cobertura = st.columns([1.03, 1.9], gap="medium")
+    with controles, st.container(border=True, key="panel_planificador"):
+        seccion("Lote de reparto")
+        nombres_escenario = {e["IdEscenario"]: e["Nombre"] for e in ESCENARIOS}
+        id_escenario = st.selectbox("Escenario", list(nombres_escenario), format_func=nombres_escenario.__getitem__,
+                                   key="escenario_planificar")
+        tipo_sel = st.selectbox("Tipo de camión", TIPOS,
+                                index=next((i for i, t in enumerate(TIPOS) if toneladas(t["TipoVehiculo"]) == "40 t"), 0),
+                                format_func=lambda t: f"{corto(t['TipoVehiculo'])} · {miles(t['CapacidadUnidades'])} uds")
+        pendientes = consulta("SELECT p.IdPedido, p.FechaLimiteEntrega, d.Ciudad, d.IdPais "
+                              "FROM Pedidos p JOIN Destinos d ON d.IdDestino = p.IdDestino "
+                              "WHERE p.IdEscenario = %s AND p.Estado = 'Pendiente' "
+                              "ORDER BY p.FechaLimiteEntrega, p.IdPedido", (id_escenario,))
+        seleccion = pendientes
+        ids = None
+        if pendientes.empty:
+            st.info("Este escenario no tiene pedidos pendientes.")
+        elif st.toggle("Seleccionar pedidos", help="Para urgencias o entregas de refuerzo.", key="seleccion_manual_plan"):
+            etiquetas = {r.IdPedido: f"Pedido {r.IdPedido} · {r.Ciudad} ({r.IdPais})" for r in pendientes.itertuples()}
+            ids = tuple(st.multiselect("Pedidos del lote", list(etiquetas), format_func=etiquetas.__getitem__))
+            seleccion = pendientes.loc[pendientes["IdPedido"].isin(ids)]
+
+        objetivo = st.radio("Objetivo del reparto", ["Usar menos camiones", "Entregar antes"])
+        antes = objetivo == "Entregar antes"
+        with st.expander("Opciones avanzadas"):
+            alg_nombre = st.selectbox("Algoritmo", list(ALGORITMOS), disabled=antes)
+            algoritmo = "flota" if antes else ALGORITMOS[alg_nombre]
+            segundos = st.number_input("Tiempo de búsqueda (s)", 5, 300, 60)
+            extra = st.number_input("Camiones adicionales", min_value=1 if antes else 0, max_value=10,
+                                    value=1 if antes else 0, disabled=algoritmo != "flota",
+                                    help="Reparte los viajes entre más camiones para reducir la espera de los pedidos.")
+        calcular = st.button("Calcular rutas", type="primary", icon=":material/route:",
+                             disabled=seleccion.empty, width="stretch")
+
+    with cobertura:
+        limite = seleccion["FechaLimiteEntrega"].min() if not seleccion.empty else None
+        paises = [NOMBRE_PAIS.get(pais, pais) for pais in seleccion["IdPais"].unique()] if not seleccion.empty else []
+        indicadores([
+            ("Pedidos del lote", miles(len(seleccion)), "Todos los pendientes" if ids is None else "Selección manual"),
+            ("Cobertura", f"{len(paises)}|{'países' if len(paises) != 1 else 'país'}" if paises else "—", " · ".join(paises)),
+            ("Primer límite de entrega", f"{limite:%d/%m %H:%M}" if pd.notna(limite) else "—"),
+        ])
+        mapa_red(datos_red(None, False, id_escenario, pendientes=True, ids_pedidos=ids), 388)
 
     if calcular:
-        with st.spinner("Calculando rutas, flota mínima y conductores…"):
-            conn = conectar()
-            try:
-                esc = cargar_escenario(conn, esc_sel["IdEscenario"], tipo_sel["IdTipoVehiculo"])
-                sol = planificar(esc, ALGORITMOS[alg_nombre], segundos=int(segundos), camiones_extra=int(extra))
-                id_plan = guardar_solucion(conn, esc, sol) if guardar else None
-            finally:
-                conn.close()
-        st.session_state["ultima"] = (esc, sol, id_plan)
+        try:
+            with st.spinner("Calculando qué entregas pueden compartir viaje…"), closing(conectar()) as conn:
+                esc = cargar_escenario(conn, id_escenario, tipo_sel["IdTipoVehiculo"], ids_pedidos=ids)
+                if not esc.pedidos:
+                    raise ValueError("El escenario ya no tiene pedidos pendientes.")
+                sol = planificar(esc, algoritmo, segundos=int(segundos), camiones_extra=int(extra) if algoritmo == "flota" else 0)
+        except (ValueError, RuntimeError) as error:
+            st.error(str(error))
+            return
+        except MySQLError:
+            st.error("No se pudieron leer los pedidos. Comprueba la conexión y vuelve a calcular.")
+            return
+        st.session_state["resultado_reparto"] = (esc, sol, None, nombres_escenario[id_escenario], ids is not None)
 
-    if "ultima" not in st.session_state:
-        st.caption("Elige escenario, camión y algoritmo y pulsa Calcular rutas. "
-                   "«Flota mínima y menor coste» es el que responde a la pregunta del enunciado.")
+    if "resultado_reparto" not in st.session_state:
         return
-    esc, sol, id_plan = st.session_state["ultima"]
+    esc, sol, id_plan, nombre_escenario, manual = st.session_state["resultado_reparto"]
     ahorro = sol.coste_externalizado - sol.coste_total
 
-    seccion("Resultado", f"{sol.algoritmo} · {corto(esc.tipo.nombre)} · calculado en {sol.tiempo_calculo_s:.1f} s"
-            + (f" · guardado como plan {id_plan}" if id_plan else " · sin guardar"))
+    cantidad = len(esc.pedidos)
+    alcance = f"{cantidad} de la selección manual" if manual else f"{cantidad} pendientes"
+    seccion("Resultado", f"{nombre_escenario} · {corto(esc.tipo.nombre)} · {sol.tiempo_calculo_s:.1f} s")
+    st.caption(f"Pedidos incluidos en el cálculo: {alcance}.")
+    pedidos = {p.id for p in esc.pedidos}
+    entregas = Counter(p.pedido.id for v in sol.viajes for p in v.paradas)
+    omitidos = sorted(pedidos - entregas.keys())
+    precisos = sum(entregas[i] == 1 for i in pedidos)
+    carga = timedelta(hours=esc.params.carga_h)
+    sobrecargas = sum(v.unidades > esc.tipo.capacidad for v in sol.viajes)
+    anticipadas = sum(v.salida - carga < p.pedido.listo for v in sol.viajes for p in v.paradas)
+    retrasos = sol.pedidos_fuera_plazo
+    inviables = [v for v in sol.viajes if not v.factible]
+    asignados = Counter(i for indices in sol.camiones for i in indices)
+    asignacion_correcta = asignados == Counter(range(len(sol.viajes))) and all(
+        sol.viajes[a].regreso <= sol.viajes[b].salida - carga for indices in sol.camiones for a, b in zip(indices, indices[1:]))
+    apto = precisos == cantidad and entregas.keys() == pedidos and not (
+        sobrecargas or anticipadas or retrasos or inviables or not asignacion_correcta)
+    indicadores([
+        ("Pedidos entregados una vez", f"{precisos} / {cantidad}", "", "ok" if precisos == cantidad else "critico"),
+        ("Viajes con sobrecarga", str(sobrecargas), "", "critico" if sobrecargas else "ok"),
+        ("Pedidos cargados antes de tiempo", str(anticipadas), "", "critico" if anticipadas else "ok"),
+        ("Pedidos fuera de plazo", str(retrasos), "", "critico" if retrasos else "ok"),
+    ])
+    if omitidos:
+        st.warning("Pedidos sin ruta: " + ", ".join(map(str, omitidos)))
+    repetidos = sorted(i for i, veces in entregas.items() if veces > 1)
+    if repetidos:
+        st.warning("Pedidos repetidos: " + ", ".join(map(str, repetidos)))
+    if not asignacion_correcta:
+        st.warning("Hay viajes solapados o con asignación de camión incorrecta.")
+    for motivo in sorted({v.motivo for v in inviables}):
+        afectados = ", ".join(str(p) for v in inviables if v.motivo == motivo for p in v.ids_pedidos)
+        st.warning(f"Pedidos {afectados}: {motivo}")
     indicadores([
         ("Camiones", str(sol.num_camiones)),
         ("Viajes", str(len(sol.viajes))),
@@ -434,7 +531,6 @@ def pagina_planificar() -> None:
         ("Coste flota propia", euros(sol.coste_total)),
         ("Frente a externalizar", euros(abs(ahorro)), "de ahorro" if ahorro > 0 else "de sobrecoste",
          "ok" if ahorro > 0 else "critico"),
-        ("Fuera de plazo", str(sol.pedidos_fuera_plazo), "pedidos", "critico" if sol.pedidos_fuera_plazo else "ok"),
         ("CO2", f"{miles(sol.kg_co2 / 1000, 1)}|t"),
     ])
     entrega = [(p.llegada - p.pedido.listo).total_seconds() / 3600 for v in sol.viajes for p in v.paradas]
@@ -442,16 +538,30 @@ def pagina_planificar() -> None:
         ("Entrega media", f"{miles(sol.entrega_media_h, 1)}|h", "desde que el pedido está listo"),
         ("Entrega más tardía", f"{miles(max(entrega, default=0), 1)}|h"),
         ("Vida útil mínima al llegar", f"{miles(sol.vida_util_minima_h, 1)}|h", "el pedido que llega más justo"),
+        ("Compra de la flota completa", euros(sol.num_camiones * esc.tipo.precio_adquisicion),
+         f"{euros(esc.tipo.precio_adquisicion)} por vehículo"),
         ("Conductores", str(sol.parametros_algoritmo.get("conductores_necesarios", "—")),
          "con descansos y límites semanales"),
     ])
-    if sol.garantia:
-        if sol.demostrado:
-            st.success(sol.garantia, icon=":material/verified:")
-        else:
-            st.info(sol.garantia, icon=":material/info:")
-    if id_plan and st.button(f"Ver el plan {id_plan} en la simulación", icon=":material/play_circle:"):
-        abrir_simulacion(id_plan)
+    if apto and sol.demostrado:
+        st.success(sol.garantia, icon=":material/verified:")
+    elif apto:
+        st.info("Mejor plan encontrado. " + (sol.garantia or "El cálculo no demuestra que sea óptimo."), icon=":material/info:")
+    else:
+        st.warning("Revisa las incidencias del lote antes de guardar una planificación.")
+    if not id_plan and apto:
+        if st.button("Guardar planificación", type="primary", icon=":material/save:"):
+            try:
+                with closing(conectar()) as conn:
+                    id_plan = guardar_solucion(conn, esc, sol)
+            except MySQLError:
+                st.error("No se pudo guardar la planificación. Comprueba la conexión y vuelve a intentarlo.")
+            else:
+                st.session_state["resultado_reparto"] = (esc, sol, id_plan, nombre_escenario, manual)
+    if id_plan:
+        st.success(f"Planificación guardada como plan {id_plan}.")
+        acciones_viaje(int(id_plan), origen="resultado")
+    pasos(etapas, 3 if id_plan else 2, salida=barra_pasos)
 
     filas = [{"Camión": f"Camión {c:02d}", "Viaje": nv, "Salida": v.salida, "Regreso": v.regreso,
               "Pedidos": ", ".join(map(str, v.ids_pedidos)), "Unidades": v.unidades,
@@ -460,6 +570,8 @@ def pagina_planificar() -> None:
              for c, indices in enumerate(sol.camiones, start=1)
              for nv, v in ((nv, sol.viajes[i]) for nv, i in enumerate(indices, start=1))]
     df = pd.DataFrame(filas)
+    if df.empty:
+        return
 
     seccion("Calendario de la flota", "Cada barra es un viaje: de la salida de Mataró al regreso")
     gantt = alt.Chart(df).mark_bar(height=11, cornerRadius=2, color=PRINCIPAL).encode(
@@ -490,22 +602,54 @@ def pagina_planificar() -> None:
 # ---------------------------------------------------------------------------
 def pagina_comparativa() -> None:
     cabecera("Planificación", "Comparar escenarios",
-             "Coste, camiones y emisiones de todas las planificaciones guardadas, por algoritmo y tipo de camión.")
+             "Coste, camiones y emisiones de las planificaciones guardadas.")
     res = resumen_planes()
     if res.empty:
         st.info("Todavía no hay planificaciones guardadas.", icon=":material/info:")
         return
+
+    nombres = {e["IdEscenario"]: e["Nombre"] for e in ESCENARIOS}
+    col_escenario, col_lote = st.columns(2)
+    escenario = col_escenario.selectbox("Escenario", res["IdEscenario"].unique(),
+                                       format_func=lambda i: nombres.get(i, f"Escenario {i}"))
+    entregas = consulta("SELECT r.IdPlanificacion AS Plan, p.IdPedido, "
+                       "MAX(p.LlegadaPrevista > o.FechaLimiteEntrega) AS Tarde FROM ParadasRuta p "
+                       "JOIN Rutas r ON r.IdRuta = p.IdRuta JOIN Planificaciones f ON f.IdPlanificacion = r.IdPlanificacion "
+                       "JOIN Pedidos o ON o.IdPedido = p.IdPedido WHERE f.IdEscenario = %s "
+                       "GROUP BY r.IdPlanificacion, p.IdPedido ORDER BY r.IdPlanificacion DESC, p.IdPedido", (int(escenario),))
+    if not entregas.empty:
+        entregas = entregas.loc[entregas["Plan"].isin(res["Plan"])]
+    if entregas.empty:
+        st.info("No hay entregas guardadas en este escenario.")
+        return
+    lotes = {}
+    retrasos = {}
+    for plan, pedidos in entregas.groupby("Plan", sort=False):
+        lotes.setdefault(tuple(pedidos["IdPedido"]), []).append(plan)
+        retrasos[plan] = pedidos["Tarde"].sum(min_count=len(pedidos))
+    referencias = {planes[0]: lote for lote, planes in lotes.items()}
+    referencia = col_lote.selectbox("Lote de pedidos", list(referencias),
+                                    format_func=lambda i: f"{len(referencias[i])} pedidos · plan {i}",
+                                    help="Se comparan las planificaciones que contienen exactamente los mismos pedidos.")
+    lote = referencias[referencia]
+    res = res.loc[res["Plan"].isin(lotes[lote])].copy()
+    res["PedidosPlanificados"] = len(lote)
+    res["PedidosFueraDePlazo"] = res["Plan"].map(retrasos)
+    with st.expander("Ver pedidos del lote"):
+        st.write(", ".join(map(str, lote)))
+
     res["Camión"] = res["Camion"].map(toneladas)
     res["Etiqueta"] = "Plan " + res["Plan"].astype(str) + " · " + res["Algoritmo"] + " · " + res["Camión"]
     mejor = res.loc[res["CosteTotal"].idxmin()]
     menos = res.loc[res["NumCamiones"].idxmin()]
+    tarde = res["PedidosFueraDePlazo"].max(skipna=False)
     indicadores([
         ("Planificaciones", str(len(res))),
         ("Menor coste", euros(mejor["CosteTotal"]), f"plan {mejor['Plan']} · {mejor['Algoritmo']} · {mejor['Camión']}"),
         ("Menos camiones", f"{int(menos['NumCamiones'])}|camiones", f"plan {menos['Plan']} · {menos['Camión']}"),
         ("Menos CO2", f"{miles(res['CO2_t'].min(), 1)}|t"),
-        ("Pedidos fuera de plazo", str(int(res["PedidosFueraDePlazo"].max())), "peor caso",
-         "critico" if res["PedidosFueraDePlazo"].max() else "ok"),
+        ("Pedidos fuera de plazo", str(int(tarde)) if pd.notna(tarde) else "—", "Peor caso · límites actuales",
+         "" if pd.isna(tarde) else "critico" if tarde else "ok"),
     ])
 
     color = alt.Color("Camión:N", legend=None, scale=alt.Scale(domain=list(CAMIONES), range=list(CAMIONES.values())))
@@ -516,7 +660,7 @@ def pagina_comparativa() -> None:
 
     c1, c2 = st.columns([1, 1], gap="large")
     with c1:
-        seccion("Coste frente a camiones", "Abajo a la izquierda, mejor")
+        seccion("Coste de reparto frente a camiones")
         puntos = alt.Chart(res).mark_circle(size=110, opacity=1, stroke=paleta()["superficie"], strokeWidth=1.5).encode(
             x=alt.X("NumCamiones:Q", title="Camiones", scale=alt.Scale(zero=False, padding=12),
                     axis=alt.Axis(tickMinStep=1, format="d")),
@@ -548,7 +692,7 @@ def pagina_comparativa() -> None:
             y=alt.Y("Etiqueta:N", title=None, sort="-x", axis=alt.Axis(labelLimit=260)),
             color=color, tooltip=tip), max(200, 26 * len(res) + 60))
 
-    seccion("Todas las planificaciones")
+    seccion("Planificaciones seleccionadas")
     res["CosteTotal"] = res["CosteTotal"].round()
     tabla(res.drop(columns=["Etiqueta", "Camion", "IdEscenario"]), column_config={
         "Plan": st.column_config.NumberColumn(format="%d"),
@@ -565,11 +709,9 @@ def pagina_comparativa() -> None:
     }, column_order=["Plan", "Algoritmo", "Camión", "NumCamiones", "Viajes", "Km", "CosteTotal", "CO2_t",
                      "OcupacionMediaPct", "PedidosPlanificados", "PedidosFueraDePlazo", "TiempoCalculoSeg",
                      "FechaEjecucion"])
-    a, b = st.columns([3, 1], vertical_alignment="bottom")
-    plan = a.selectbox("Abrir una planificación", res["Plan"].tolist(),
-                       format_func=lambda i: etiqueta_plan(res[res["Plan"] == i].iloc[0]))
-    if b.button("Ver en la simulación", icon=":material/play_circle:", use_container_width=True):
-        abrir_simulacion(int(plan))
+    plan = st.selectbox("Abrir una planificación", res["Plan"].tolist(),
+                        format_func=lambda i: etiqueta_plan(res[res["Plan"] == i].iloc[0]))
+    acciones_viaje(int(plan), origen="comparativa")
 
 
 # ---------------------------------------------------------------------------
@@ -627,6 +769,7 @@ def pagina_nuevo_pedido() -> None:
     cabecera("Datos", "Nuevo pedido",
              "Alta de un pedido con sus líneas. La base de datos calcula las fechas de fabricación, "
              "caducidad y límite de entrega.")
+    st.page_link(P_IMPORTAR, label="Importar varios pedidos desde Excel", icon=":material/upload_file:")
     clientes = consulta("SELECT IdCliente, Nombre, CIF FROM Clientes ORDER BY Nombre")
     destinos = consulta("SELECT d.IdDestino, d.Ciudad, d.Direccion, d.IdPais, p.Nombre AS Provincia "
                         "FROM Destinos d JOIN Provincias p ON p.IdProvincia = d.IdProvincia "
@@ -738,6 +881,119 @@ def pagina_nuevo_pedido() -> None:
                 conn.close()
         lineas.clear()
         st.session_state["pedido_creado"] = (pedido, carretera)
+        st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Importar pedidos
+# ---------------------------------------------------------------------------
+def pagina_importar_pedidos() -> None:
+    cabecera("Datos", "Importar pedidos", "Revisa un lote de Excel antes de añadirlo a la planificación.")
+    if not ESCENARIOS or not TIPOS:
+        st.info("Hace falta un escenario y un tipo de camión para importar pedidos.")
+        return
+
+    barra_pasos = st.empty()
+    etapas = ("Descargar plantilla", "Subir archivo", "Revisar datos", "Confirmar importación")
+    izquierda, derecha = st.columns(2, gap="medium")
+    with izquierda, st.container(border=True, key="panel_descarga"):
+        seccion("Plantilla de Excel")
+        st.download_button("Descargar plantilla de pedidos", (CARPETA / "plantilla_pedidos.xlsx").read_bytes(),
+                           file_name="plantilla_pedidos.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           icon=":material/download:", on_click="ignore")
+        st.caption("Completa Pedidos y Líneas. Usa la misma referencia en ambas hojas y sustituye la fila de ejemplo.")
+        with st.expander("Consultar códigos de cliente, destino o producto"):
+            entidad = st.radio("Catálogo", ["Clientes", "Destinos", "Productos"], horizontal=True)
+            consulta_codigo = {
+                "Clientes": "SELECT IdCliente AS Código, Nombre, CIF FROM Clientes WHERE Nombre LIKE %s OR CAST(IdCliente AS CHAR) = %s",
+                "Destinos": "SELECT IdDestino AS Código, Ciudad, IdPais AS País FROM Destinos WHERE Ciudad LIKE %s OR CAST(IdDestino AS CHAR) = %s",
+                "Productos": "SELECT IdProducto AS Código, Nombre FROM Productos WHERE Nombre LIKE %s OR CAST(IdProducto AS CHAR) = %s",
+            }[entidad]
+            texto = st.text_input("Buscar por nombre, ciudad o código", max_chars=80).strip()
+            if texto:
+                coincidencias = consulta(consulta_codigo + " ORDER BY Código LIMIT 25", (f"%{texto}%", texto))
+                if coincidencias.empty:
+                    st.caption("No hay coincidencias.")
+                else:
+                    tabla(coincidencias)
+    with derecha, st.container(border=True, key="panel_importacion"):
+        seccion("Archivo y escenario")
+        escenarios = {e["IdEscenario"]: e["Nombre"] for e in ESCENARIOS}
+        escenario = st.selectbox("Escenario de destino", list(escenarios), format_func=escenarios.__getitem__)
+        archivo = st.file_uploader("Plantilla completada", type=["xlsx"], max_upload_size=MAX_MB)
+        st.caption(f"Hasta {miles(MAX_PEDIDOS)} pedidos y {miles(MAX_LINEAS_ARCHIVO)} líneas por archivo.")
+
+    if archivo is None:
+        pasos(etapas, 1, salida=barra_pasos)
+        return
+    pasos(etapas, 2, salida=barra_pasos)
+    contenido = archivo.getvalue()
+    clave = (escenario, sha256(contenido).hexdigest())
+    confirmada = st.session_state.get("pedidos_importados")
+    if confirmada and confirmada[0] == clave:
+        pasos(etapas, 4, salida=barra_pasos)
+        resultados = confirmada[1]
+        st.success(f"{len(resultados)} pedidos importados en {escenarios[escenario]}.", icon=":material/check_circle:")
+        tabla(pd.DataFrame(resultados.items(), columns=["Referencia", "Pedido creado"]))
+        if st.button("Planificar este escenario", type="primary", icon=":material/route:"):
+            st.session_state["escenario_planificar"] = escenario
+            st.session_state["seleccion_manual_plan"] = False
+            st.switch_page(P_PLANIFICAR)
+        return
+
+    capacidad = max(t["CapacidadUnidades"] for t in TIPOS)
+    if st.button("Validar archivo", type="primary", icon=":material/fact_check:"):
+        st.session_state.pop("revision_importacion", None)
+        with st.spinner("Revisando pedidos y líneas…"):
+            pedidos, errores = leer_plantilla(contenido)
+            try:
+                with closing(conectar()) as conn:
+                    errores.extend(validar_catalogo(conn, escenario, pedidos, capacidad))
+            except MySQLError as error:
+                if error.args[0] == 1146:
+                    st.error("Actualiza la base de datos con database/08_importacion_pedidos.sql para validar la importación.")
+                else:
+                    st.error("No se pudo consultar el catálogo. Comprueba la conexión e inténtalo de nuevo.")
+                return
+        st.session_state["revision_importacion"] = (clave, pedidos, errores)
+
+    revision = st.session_state.get("revision_importacion")
+    if not revision or revision[0] != clave:
+        return
+    _, pedidos, errores = revision
+    pasos(etapas, 3, salida=barra_pasos)
+    seccion("Revisar antes de importar")
+    if errores:
+        st.error(f"Corrige las {len(errores)} incidencias del archivo y vuelve a validarlo.")
+        tabla(pd.DataFrame([{"Hoja": e.hoja, "Fila": e.fila or None, "Campo": e.campo, "Qué revisar": e.mensaje} for e in errores]),
+              height=min(305, 35 * (len(errores) + 1) + 3), column_config={"Fila": st.column_config.NumberColumn(format="%d")})
+        return
+
+    indicadores([
+        ("Pedidos", miles(len(pedidos))),
+        ("Líneas", miles(sum(len(p.lineas) for p in pedidos))),
+        ("Unidades", miles(sum(p.unidades for p in pedidos))),
+    ])
+    tabla(pd.DataFrame([{"Referencia": p.referencia, "Cliente": p.cliente, "Destino": p.destino, "Fecha": p.fecha,
+                         "Prioridad": p.prioridad, "Líneas": len(p.lineas), "Unidades": p.unidades} for p in pedidos]),
+          height=min(280, 35 * (len(pedidos) + 1) + 3), column_config={"Fecha": st.column_config.DatetimeColumn(format=FORMATO_FECHA)})
+    if st.button("Confirmar importación", type="primary", icon=":material/save:"):
+        with st.spinner("Guardando el lote…"):
+            try:
+                with closing(conectar()) as conn:
+                    vigentes = validar_catalogo(conn, escenario, pedidos, capacidad)
+                    if vigentes:
+                        st.session_state["revision_importacion"] = (clave, pedidos, vigentes)
+                        st.rerun()
+                    resultados = importar_pedidos(conn, escenario, pedidos)
+            except ValueError as error:
+                st.error(str(error))
+                return
+            except MySQLError:
+                st.error("No se pudo guardar el lote. Comprueba la conexión y vuelve a intentarlo.")
+                return
+        st.session_state.pop("revision_importacion", None)
+        st.session_state["pedidos_importados"] = (clave, resultados)
         st.rerun()
 
 
@@ -934,7 +1190,7 @@ def pagina_parametros() -> None:
 # ---------------------------------------------------------------------------
 # Navegación
 # ---------------------------------------------------------------------------
-P_RESUMEN = st.Page(pagina_resumen, title="Resumen", icon=":material/dashboard:", url_path="resumen", default=True)
+P_INICIO = st.Page(pagina_inicio, title="Inicio", icon=":material/home:", url_path="inicio", default=True)
 P_MAPA = st.Page(pagina_mapa, title="Mapa de la red", icon=":material/map:", url_path="mapa")
 P_SIMULACION = st.Page(pagina_simulacion, title="Simulación", icon=":material/local_shipping:", url_path="simulacion")
 P_PLANIFICAR = st.Page(pagina_planificar, title="Planificar rutas", icon=":material/route:", url_path="planificar")
@@ -942,46 +1198,70 @@ P_COMPARAR = st.Page(pagina_comparativa, title="Comparar escenarios", icon=":mat
                      url_path="comparar")
 P_PEDIDOS = st.Page(pagina_pedidos, title="Pedidos", icon=":material/inventory_2:", url_path="pedidos")
 P_NUEVO = st.Page(pagina_nuevo_pedido, title="Nuevo pedido", icon=":material/add_box:", url_path="nuevo-pedido")
+P_IMPORTAR = st.Page(pagina_importar_pedidos, title="Importar pedidos", icon=":material/upload_file:", url_path="importar-pedidos")
 P_CATALOGO = st.Page(pagina_catalogo, title="Productos y destinos", icon=":material/category:", url_path="catalogo")
 P_FLOTA = st.Page(pagina_flota, title="Flota y conductores", icon=":material/badge:", url_path="flota")
 P_PARAMETROS = st.Page(pagina_parametros, title="Parámetros", icon=":material/tune:", url_path="parametros")
 
-st.logo(str(CARPETA / "marca-lateral.svg"), size="large")  # la barra lateral es oscura en los dos temas
+navegacion = st.navigation([
+    P_INICIO, P_MAPA, P_PLANIFICAR, P_COMPARAR, P_SIMULACION,
+    P_PEDIDOS, P_NUEVO, P_IMPORTAR, P_CATALOGO, P_FLOTA, P_PARAMETROS,
+], position="hidden")
 
-navegacion = st.navigation({
-    "Operación": [P_RESUMEN, P_MAPA, P_SIMULACION],
-    "Planificación": [P_PLANIFICAR, P_COMPARAR],
-    "Datos": [P_PEDIDOS, P_NUEVO, P_CATALOGO, P_FLOTA],
-    "Configuración": [P_PARAMETROS],
-})
+
+def aplicar_tema(elegido: str | None = None) -> None:
+    rutas = ["/"] + ["/" + p.url_path for p in (P_MAPA, P_SIMULACION, P_PLANIFICAR, P_COMPARAR,
+                                                P_PEDIDOS, P_NUEVO, P_IMPORTAR, P_CATALOGO, P_FLOTA, P_PARAMETROS)]
+    st.html(f"""<script>
+        (() => {{
+          const w = window, base = w.location.pathname.replace(/\\/[^/]*$/, "");
+          const clave = r => "stActiveTheme-" + (base + r).replace("//", "/") + "-v2";
+          const elegido = {json.dumps(elegido)};
+          const guardado = JSON.parse(w.localStorage.getItem("stActiveTheme-" + w.location.pathname + "-v2"));
+          if (elegido || !["Light", "Dark"].includes(guardado)) {{
+            for (const r of {json.dumps(rutas)}) w.localStorage.setItem(clave(r), JSON.stringify(elegido || "Light"));
+            w.location.reload();
+          }}
+        }})();
+        </script>""", unsafe_allow_javascript=True)
+
 
 def selector_tema() -> None:
-    """Icono arriba a la derecha que abre un menú con tema claro y tema oscuro.
+    for valor, texto, icono in (("Light", "Tema claro", ":material/light_mode:"), ("Dark", "Tema oscuro", ":material/dark_mode:")):
+        if st.button(texto, icon=icono, type="tertiary", key=f"tema_{valor}", width="stretch"):
+            aplicar_tema(valor)
 
-    Streamlit guarda el tema elegido en el navegador (localStorage), una clave por ruta; se escribe para
-    todas las páginas y se recarga para que el tema se aplique en toda la aplicación."""
-    icono = ":material/dark_mode:" if tema() == "dark" else ":material/light_mode:"
-    opciones = [("Light", "Tema claro", ":material/light_mode:"), ("Dark", "Tema oscuro", ":material/dark_mode:")]
-    elegido = None
-    with st.container(key="selector_tema"):      # colocado arriba a la derecha por CSS (interfaz/estilo.py)
-        with st.popover("", icon=icono):
-            for valor, texto, ico in opciones:
-                if st.button(texto, icon=ico, type="tertiary", key=f"tema_{valor}", width="stretch"):
-                    elegido = valor
-    if elegido:
-        rutas = ["/"] + ["/" + p.url_path for p in (P_RESUMEN, P_MAPA, P_SIMULACION, P_PLANIFICAR, P_COMPARAR,
-                                                     P_PEDIDOS, P_NUEVO, P_CATALOGO, P_FLOTA, P_PARAMETROS)]
-        components.html(f"""<script>
-          const w = window.parent, base = w.location.pathname.replace(/\\/[^/]*$/, "");
-          for (const r of {json.dumps(rutas)}) w.localStorage.setItem("stActiveTheme-" + (base + r).replace("//", "/") + "-v2", {json.dumps(json.dumps(elegido))});
-          w.location.reload();
-        </script>""", height=0)
+with st.container(key="routepulse_nav"):
+    marca, inicio, red, planificar_nav, comparar, datos, mas, estado = st.columns(
+        [2.4, .94, .94, 1.33, 1.13, .96, .85, 1.35], gap="small", vertical_alignment="center"
+    )
+    with marca:
+        st.html('<div class="rp-brand"><div class="rp-logo"><span class="rp-icon" aria-hidden="true">route</span></div>'
+                '<div><strong>RoutePulse</strong><small>IA DELIVERY SL</small></div></div>')
 
-selector_tema()
+    for columna, pagina, etiqueta in (
+        (inicio, P_INICIO, "Inicio"), (red, P_MAPA, "Red"),
+        (planificar_nav, P_PLANIFICAR, "Planificación"), (comparar, P_COMPARAR, "Comparar"),
+    ):
+        with columna, st.container(key="nav_activo" if navegacion.url_path == pagina.url_path else None):
+            st.page_link(pagina, label=etiqueta, icon=pagina.icon)
 
-with st.sidebar:
-    st.html(f"""<div class="pie"><span class="punto"></span>BDIADelivery conectada<br>
-        {len(ESCENARIOS)} escenario{'s' if len(ESCENARIOS) != 1 else ''} · {len(TIPOS)} tipos de camión<br>
-        Proyecto 1 · Máster FP IA y Big Data (Stucom)</div>""")
+    grupos = (
+        (datos, "Datos", ":material/folder_open:", (P_PEDIDOS, P_NUEVO, P_IMPORTAR, P_CATALOGO)),
+        (mas, "Más", ":material/more_horiz:", (P_SIMULACION, P_FLOTA, P_PARAMETROS)),
+    )
+    for columna, etiqueta, icono, paginas in grupos:
+        activa = any(navegacion.url_path == p.url_path for p in paginas)
+        with columna, st.container(key="nav_grupo_activo" if activa else None):
+            with st.popover(etiqueta, icon=icono, width="stretch"):
+                for pagina in paginas:
+                    st.page_link(pagina, icon=pagina.icon)
+                if etiqueta == "Más":
+                    selector_tema()
+
+    with estado:
+        st.html('<div class="rp-online"><i aria-hidden="true"></i>Datos conectados</div>')
+        if tema() == "dark":
+            aplicar_tema()
 
 navegacion.run()
