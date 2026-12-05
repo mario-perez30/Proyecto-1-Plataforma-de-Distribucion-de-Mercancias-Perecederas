@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+from .conductores import asignar_conductores
 from .distancias import matriz_km
 from .flota import asignar_flota
 from .heuristica import clarke_wright
@@ -84,6 +85,9 @@ def planificar(esc: Escenario, algoritmo: str = "flota", segundos: int = 60,
             else:
                 viajes += [evaluar_viaje([i], esc, km) for i in s]
         viajes, camiones = asignar_flota(viajes, esc.params)
+
+    # Conductores que hacen falta con los descansos y los límites semanales (sin tope de plantilla)
+    info["conductores_necesarios"] = asignar_conductores(viajes, esc.params)[1]
 
     return Solucion(
         algoritmo=algoritmo,

@@ -29,6 +29,7 @@ database/
   06_carreteras.sql              Tablas de km/tiempos y trazados por carretera real
   07_matriz_carretera.sql        Matriz 127 x 127 por carretera (OSRM), generada
   08_importacion_pedidos.sql     Referencias únicas de los pedidos importados desde Excel
+  08_trafico_horarios.sql        Parámetros de tráfico, horarios de los destinos y conducción semanal
   original/script_sqlserver.sql  Export original de SQL Server (UTF-16), fuente de los scripts
   tests/verificar.sql            Comprobaciones de datos, vistas y costes
   tests/probar_triggers.sql      Prueba de los triggers (se deshace con ROLLBACK)
@@ -54,8 +55,9 @@ En MySQL Workbench, abre y ejecuta **en este orden** cada script con el rayo (*E
 6. `database/06_carreteras.sql`
 7. `database/07_matriz_carretera.sql`
 8. `database/08_importacion_pedidos.sql`
+9. `database/08_trafico_horarios.sql`
 
-En una base ya instalada con los scripts 01 a 07, ejecuta solo el script 08 para habilitar la importación de pedidos.
+En una base ya instalada con los scripts 01 a 07, ejecuta solo las migraciones 08 que falten para habilitar la importación de pedidos y los parámetros de tráfico y horarios.
 
 Desde la línea de comandos:
 
@@ -93,6 +95,14 @@ En RoutePulse, **Menos camiones y entregas más tempranas** busca primero una fl
 
 Un camión puede hacer varios viajes si llega a tiempo. Con los otros algoritmos, los viajes se reparten con un método rápido (*best fit*), que puede usar más camiones de los necesarios. Los horarios respetan el Reglamento (CE) 561/2006: pausa de 45 min cada 4,5 h y descanso de 11 h tras 9 h de conducción.
 
+Con `08_trafico_horarios.sql`, los horarios tienen en cuenta también:
+
+- **Horario de los destinos.** La descarga tiene que empezar y terminar entre `HoraApertura` y `HoraCierre`. Si el camión llega con el destino cerrado, espera: una espera de 11 h o más cuenta como descanso diario y una de 45 min o más como pausa; el resto se paga como trabajo.
+- **Tráfico.** No hay datos reales: los días laborables, de 7 a 10 y de 17 a 20 h, los primeros y últimos 15 km de cada tramo tardan 1,5 veces más. Los valores están en `ParametrosSistema`.
+- **Conducción semanal.** Los conductores se asignan sin pasar de 56 h por semana ni de 90 h en dos semanas, con descanso semanal de 45 h tras 6 jornadas (`optimizador/conductores.py`). La planificación indica cuántos conductores hacen falta.
+
+Con horarios o tráfico, un viaje ya no dura lo mismo salga a la hora que salga, así que cada vez que cambia su salida se vuelve a simular. Las cotas demostradas (camiones, coste y espera) se calculan sin horarios ni tráfico: siguen siendo válidas, porque esperar o ir más despacio solo puede alargar los viajes y subir el coste.
+
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # Windows
 .venv/Scripts/python -m optimizador --algoritmo todos --tipo 1           # compara los cinco y los guarda
@@ -111,7 +121,7 @@ Con `UsarCarreteras = 1` (por defecto), el optimizador usa los km y tiempos por 
 .venv/Scripts/python -m optimizador.carreteras --hasta-pedido 133 --sql database/07_matriz_carretera.sql
 ```
 
-En la simulación, el trazado de cada tramo se pide a OSRM la primera vez y se guarda en `GeometriaTramos`. RoutePulse requiere el trazado completo para reproducir un viaje. Los tiempos de planificación proceden de una matriz estática y no incorporan cortes, tráfico en directo ni restricciones por franja horaria. Datos de rutas © colaboradores de OpenStreetMap (ODbL).
+En la simulación, el trazado de cada tramo se pide a OSRM la primera vez y se guarda en `GeometriaTramos`. RoutePulse requiere el trazado completo para reproducir un viaje. La matriz proporciona los tiempos base. El optimizador aplica los horarios y, si está activado, el tráfico simulado de hora punta. No hay información sobre cortes ni tráfico en directo. Datos de rutas © colaboradores de OpenStreetMap (ODbL).
 
 ## RoutePulse (React)
 

@@ -19,7 +19,10 @@ function PlaybackControl({data, time, change}: {data: Playback; time: number; ch
     return () => window.clearTimeout(tick)
   }, [playing, time, data.fin, speed, change])
   const {event, speed: kmh} = playbackAt(data, time)
-  const labels: Record<string,string> = {conduccion:'En carretera', pausa:'Pausa corta', descanso:'Descanso diario', carga:'Cargando', descarga:'Descargando'}
+  const labels: Record<string, string> = {
+    conduccion: 'En carretera', pausa: 'Pausa corta', descanso: 'Descanso diario',
+    carga: 'Cargando', descarga: 'Descargando', espera: 'Esperando la apertura del destino',
+  }
   return <div className="play-control">
     <strong>{event ? labels[event.tipo] ?? event.tipo : 'Viaje terminado'} · {numbers.format(Math.round(kmh))} km/h</strong>
     <small>{simulationTime(time)} · {data.matricula} · {data.conductor}</small>

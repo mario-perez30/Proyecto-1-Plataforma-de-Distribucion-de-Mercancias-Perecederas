@@ -503,12 +503,15 @@ def resolver_columnas(esc: Escenario, km: list[list[float]], segundos: int = 30,
         ordenadas = list(columnas.values()) if cota is None else [c for _, c in con_reducido]
         viajes_candidatos += [[indices[j - 1] for j in ruta] for ruta, _ in ordenadas[:_MAX_ELEGIR]]
     rutas = [[indices[j - 1] for j in ruta] for ruta, _ in mejor]
-    viajes_ok = all(evaluar_viaje(r, esc, km).factible for r in rutas)
+    # Coste real: con horarios o tráfico, las esperas y la hora punta lo suben sobre el de
+    # la fórmula, que sigue siendo una cota inferior. Sin ellos, los dos coinciden.
+    reales = [evaluar_viaje(r, esc, km) for r in rutas]
+    viajes_ok = all(v.factible for v in reales)
     info["viajes_minimos"] = viajes_min + len(aparte)
     if cota is not None and viajes_ok:
-        info["optimo"] = bool(objetivo(mejor) <= cota + 0.01)
+        coste = sum(v.coste_total for v in reales)
+        info["optimo"] = bool(coste + fijo * len(mejor) <= cota + 0.01)
         if len(mejor) == viajes_min or info["optimo"] or fijo == 0:
-            coste = sum(c for _, c in mejor)
             cota_coste = coste if info["optimo"] else cota - fijo * viajes_min
             extra = sum(individuales[i].coste_total for (i,) in aparte)
             info["cota_coste"] = round(cota_coste + extra, 2)

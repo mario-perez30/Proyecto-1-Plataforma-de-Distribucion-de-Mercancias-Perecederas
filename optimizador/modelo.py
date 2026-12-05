@@ -7,8 +7,9 @@ algoritmo se pueda probar con datos sintéticos.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, time, timedelta
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,10 @@ class Pedido:
     caducidad: datetime
     descarga_h: float = 0.5
     pais: str = "ES"
+    # Horario de recepción del destino; None = abierto siempre. La descarga tiene que
+    # empezar y terminar dentro del horario (todos los días).
+    apertura: time | None = None
+    cierre: time | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +71,20 @@ class Parametros:
     pausa_h: float = 0.75
     descanso_diario_h: float = 11.0
     carga_h: float = 1.0
+    # Tráfico: en hora punta de los días laborables, los km urbanos (los primeros y los
+    # últimos de cada tramo) tardan trafico_factor veces más. 1 = sin tráfico.
+    trafico_factor: float = 1.0
+    trafico_km_urbanos: float = 15.0
+    horas_punta: tuple[tuple[float, float], ...] = ((7.0, 10.0), (17.0, 20.0))
+    # Horario de recepción de los destinos (False = se ignora)
+    usar_horarios: bool = True
+    # Límites semanales del conductor (Reglamento CE 561/2006)
+    conduccion_max_semanal_h: float = 56.0
+    conduccion_max_bisemanal_h: float = 90.0
+    descanso_semanal_h: float = 45.0
+    # Jornadas seguidas antes del descanso semanal dentro de un viaje (0 = no se aplica en el
+    # viaje). La BD usa 6; los viajes reales no llegan a tantas jornadas.
+    jornadas_max_semana: int = 0
 
 
 @dataclass(frozen=True)
@@ -132,6 +151,13 @@ class Viaje:
     factible: bool
     motivo: str = ""
     eventos: list[dict] = field(default_factory=list)   # línea de tiempo del conductor (ver tiempos.py)
+    # Duración mínima posible (carga + viaje), sin tráfico ni esperas, salga cuando salga
+    duracion_minima_h: float = 0.0
+    # Rígido: sin horarios ni tráfico, así que salir más tarde desplaza todas las horas por igual
+    rigido: bool = True
+    # Vuelve a calcular el viaje con otra hora de salida (la pone evaluar_viaje)
+    resimular: Callable[[datetime], Viaje] | None = field(default=None, repr=False, compare=False)
+    _holgura: float | None = field(default=None, repr=False, compare=False)
 
     @property
     def coste_total(self) -> float:
@@ -144,8 +170,36 @@ class Viaje:
 
     @property
     def holgura_h(self) -> float:
-        """Horas que se puede retrasar la salida sin que ninguna entrega pase su límite."""
-        return min((p.pedido.limite - p.llegada).total_seconds() / 3600 for p in self.paradas)
+        """Horas que se puede retrasar la salida sin que ninguna entrega pase su límite.
+
+        En un viaje rígido es lo que le sobra a la entrega más justa. Con horarios o
+        tráfico, retrasar la salida no retrasa todas las horas por igual (una espera
+        puede absorberlo o se puede llegar con el destino cerrado), así que se busca
+        por bisección, simulando el viaje, con precisión de medio minuto.
+        """
+        simple = min((p.pedido.limite - p.llegada).total_seconds() / 3600 for p in self.paradas)
+        if self.rigido or self.resimular is None or simple < 0:
+            return simple
+        if self._holgura is None:
+            def a_tiempo(horas: float) -> bool:
+                v = self.resimular(self.salida + timedelta(hours=horas))
+                return all(p.llegada <= p.pedido.limite for p in v.paradas)
+
+            bajo = 0.0                     # a tiempo: es la salida actual
+            alto = max((p.pedido.limite - self.salida).total_seconds() / 3600 for p in self.paradas)
+            if a_tiempo(alto):
+                bajo = alto
+            while alto - bajo > 1 / 120:
+                medio = (bajo + alto) / 2
+                bajo, alto = (medio, alto) if a_tiempo(medio) else (bajo, medio)
+            self._holgura = bajo
+        return self._holgura
+
+    def regreso_si_sale(self, salida: datetime) -> datetime:
+        """Hora de vuelta a Mataró si el viaje sale a otra hora."""
+        if self.rigido or self.resimular is None:
+            return self.regreso + (salida - self.salida)
+        return self.resimular(salida).regreso
 
 
 def _coma(valor: float, decimales: int) -> str:

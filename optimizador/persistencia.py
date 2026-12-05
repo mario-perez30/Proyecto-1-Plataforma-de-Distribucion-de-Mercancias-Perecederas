@@ -3,30 +3,29 @@
 Además asigna a cada viaje:
     * un vehículo real del tipo elegido (el camión k de la flota calculada es
       el k-ésimo vehículo de ese tipo en la tabla Vehiculos), y
-    * un conductor de la tabla Conductores que haya descansado al menos el
-      descanso diario (11 h) desde su viaje anterior.
+    * un conductor de la tabla Conductores que cumpla el descanso diario y
+      semanal y los límites de 56 h por semana y 90 h en dos semanas
+      (conductores.py).
 Si no hay vehículos o conductores suficientes, la ruta queda sin asignar (NULL).
 """
 
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from dataclasses import replace
 
-from .modelo import Escenario, Solucion
+from .conductores import asignar_conductores as _asignar
+from .modelo import Escenario, Parametros, Solucion
 
 
-def asignar_conductores(sol: Solucion, conductores: list[int], descanso_h: float) -> dict[int, int | None]:
-    """Devuelve {índice de viaje: IdConductor}. Voraz por hora de salida."""
-    libre: dict[int, datetime] = {}                       # conductor -> cuándo puede volver a conducir
-    asignacion: dict[int, int | None] = {}
-    for k in sorted(range(len(sol.viajes)), key=lambda i: sol.viajes[i].salida):
-        v = sol.viajes[k]
-        candidato = next((c for c in conductores if libre.get(c, datetime.min) <= v.salida), None)
-        asignacion[k] = candidato
-        if candidato is not None:
-            libre[candidato] = v.regreso + timedelta(hours=descanso_h)
-    return asignacion
+def asignar_conductores(sol: Solucion, conductores: list[int], descanso_h: float,
+                        params: Parametros | None = None) -> dict[int, int | None]:
+    """Devuelve {índice de viaje: IdConductor}. Ver conductores.py.
+
+    Sin `params`, usa los límites del Reglamento con este descanso diario.
+    """
+    params = replace(params or Parametros(), descanso_diario_h=descanso_h)
+    return _asignar(sol.viajes, params, conductores)[0]
 
 
 def guardar_solucion(conn, esc: Escenario, sol: Solucion, notas: str = "") -> int:
@@ -37,7 +36,7 @@ def guardar_solucion(conn, esc: Escenario, sol: Solucion, notas: str = "") -> in
         vehiculos = [r["IdVehiculo"] for r in cur.fetchall()]
         cur.execute("SELECT IdConductor FROM Conductores WHERE Activo = 1 ORDER BY IdConductor")
         conductores = [r["IdConductor"] for r in cur.fetchall()]
-        conductor_de = asignar_conductores(sol, conductores, esc.params.descanso_diario_h)
+        conductor_de = asignar_conductores(sol, conductores, esc.params.descanso_diario_h, esc.params)
         parametros = {**sol.parametros_algoritmo, "entrega_media_h": sol.entrega_media_h}
 
         cur.execute(

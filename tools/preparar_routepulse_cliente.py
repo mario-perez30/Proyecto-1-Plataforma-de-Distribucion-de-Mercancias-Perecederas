@@ -18,7 +18,7 @@ def generar(base: str) -> str:
     esquema = esquema.replace("DROP DATABASE IF EXISTS `BDIADelivery`;\n", "")
     modulos = (
         "02_mejoras_costes_flota.sql", "04_fechas_caducidad.sql",
-        "06_carreteras.sql", "08_importacion_pedidos.sql",
+        "06_carreteras.sql", "08_importacion_pedidos.sql", "08_trafico_horarios.sql",
     )
     partes = [esquema, restauracion]
     for nombre in modulos:

@@ -50,6 +50,16 @@ def cargar_parametros(cur) -> Parametros:
         pausa_h=v.get("PausaObligatoriaMin", 45.0) / 60,
         descanso_diario_h=v.get("DescansoDiarioMinH", 11.0),
         carga_h=v.get("TiempoCargaAlmacenMin", 60.0) / 60,
+        # Script 08; sin él, sin tráfico y con los límites semanales del Reglamento
+        trafico_factor=v.get("TraficoFactorHoraPunta", 1.0),
+        trafico_km_urbanos=v.get("TraficoKmUrbanos", 15.0),
+        horas_punta=((v.get("TraficoPuntaMananaInicioH", 7.0), v.get("TraficoPuntaMananaFinH", 10.0)),
+                     (v.get("TraficoPuntaTardeInicioH", 17.0), v.get("TraficoPuntaTardeFinH", 20.0))),
+        usar_horarios=v.get("UsarHorariosDestino", 1.0) == 1,
+        conduccion_max_semanal_h=v.get("ConduccionMaxSemanalH", 56.0),
+        conduccion_max_bisemanal_h=v.get("ConduccionMaxBisemanalH", 90.0),
+        descanso_semanal_h=v.get("DescansoSemanalMinH", 45.0),
+        jornadas_max_semana=int(v.get("JornadasMaxSinDescansoSemanal", 6)),
     )
 
 
@@ -102,7 +112,8 @@ def cargar_escenario(conn, id_escenario: int = 1, id_tipo_vehiculo: int = 1, *,
             argumentos += ids_pedidos
         cur.execute(
             "SELECT p.IdPedido, p.IdDestino, p.UnidadesTotales, p.FechaListoEnvio, p.FechaCaducidad, "
-            "       p.FechaLimiteEntrega, d.Latitud, d.Longitud, d.TiempoDescargaMin, d.IdPais "
+            "       p.FechaLimiteEntrega, d.Latitud, d.Longitud, d.TiempoDescargaMin, d.IdPais, "
+            "       d.HoraApertura, d.HoraCierre "
             "FROM Pedidos p JOIN Destinos d ON d.IdDestino = p.IdDestino "
             f"WHERE p.IdEscenario = %s{alcance} ORDER BY p.IdPedido", argumentos)
         filas = cur.fetchall()
@@ -116,7 +127,8 @@ def cargar_escenario(conn, id_escenario: int = 1, id_tipo_vehiculo: int = 1, *,
                    unidades=int(f["UnidadesTotales"]),
                    listo=datetime.combine(f["FechaListoEnvio"], apertura),
                    limite=f["FechaLimiteEntrega"], caducidad=f["FechaCaducidad"],
-                   descarga_h=int(f["TiempoDescargaMin"]) / 60, pais=f["IdPais"])
+                   descarga_h=int(f["TiempoDescargaMin"]) / 60, pais=f["IdPais"],
+                   apertura=_a_hora(f["HoraApertura"]), cierre=_a_hora(f["HoraCierre"]))
             for f in filas
         ]
 

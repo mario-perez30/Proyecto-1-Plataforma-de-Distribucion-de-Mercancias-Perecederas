@@ -540,6 +540,8 @@ def pagina_planificar() -> None:
         ("Vida útil mínima al llegar", f"{miles(sol.vida_util_minima_h, 1)}|h", "el pedido que llega más justo"),
         ("Compra de la flota completa", euros(sol.num_camiones * esc.tipo.precio_adquisicion),
          f"{euros(esc.tipo.precio_adquisicion)} por vehículo"),
+        ("Conductores", str(sol.parametros_algoritmo.get("conductores_necesarios", "—")),
+         "con descansos y límites semanales"),
     ])
     if apto and sol.demostrado:
         st.success(sol.garantia, icon=":material/verified:")
