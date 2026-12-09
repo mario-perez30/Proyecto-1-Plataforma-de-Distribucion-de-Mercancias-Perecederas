@@ -7,7 +7,7 @@
 :root {
   color:#edf4ff; background:#0f1b2b; color-scheme:dark; font-family:var(--font-sans);
   font-variant-numeric:tabular-nums; --ink:#edf4ff; --sub:#b1c1d5; --soft:#9eafc5;
-  --line:#384a62; --accent:#ffbd80; --accent-dark:#ffe1b9; --accent-ink:#ffbd80; --wash:#243852; --panel:#162438;
+  --line:#384a62; --accent:#ffbd80; --accent-dark:#ffe1b9; --accent-ink:#ffbd80; --logo-ring:#f3f6fa; --logo-truck:#ffb472; --wash:#243852; --panel:#162438;
   --raised:#23354c; --hover:#30445e;
 }
 * { box-sizing:border-box; }
@@ -21,7 +21,8 @@ button, a { transition:background .15s, color .15s, box-shadow .15s; }
 .app-shell { display:grid; grid-template-columns:82px minmax(0,1fr); min-height:100vh; }
 .rail { background:#0f1b2b; color:var(--sub); display:flex; flex-direction:column; align-items:center;
   padding:18px 9px; position:sticky; top:0; height:100dvh; gap:28px; border-right:1px solid #24354b; }
-.rail-brand { display:grid; justify-items:center; gap:6px; color:var(--ink); font-size:11px; }
+.rail-brand { display:grid; justify-items:center; gap:6px; color:var(--ink); font-size:11px; text-decoration:none; }
+.brand-logo { display:block; }
 .brand-sign { width:43px; height:43px; display:grid; place-items:center; background:var(--accent);
   color:#261c18; border-radius:13px; box-shadow:0 5px 15px #09111c50; }
 .rail nav { display:flex; flex-direction:column; gap:9px; width:100%; }
@@ -259,7 +260,7 @@ tr:hover td { background:var(--wash); }
 @media (max-width:790px) {
   .app-shell { grid-template-columns:1fr; }
   .rail { position:static; height:55px; flex-direction:row; gap:9px; padding:5px 10px; border-right:0; border-bottom:1px solid #24354b; }
-  .rail-brand .brand-sign { width:37px; height:37px; border-radius:10px; }
+  .rail-brand .brand-logo { width:38px; height:38px; }
   .rail-brand strong { display:none; }
   .rail nav { flex-direction:row; gap:4px; flex:1; justify-content:flex-start; }
   .rail nav a { height:42px; min-width:52px; gap:2px; font-size:9px; }
@@ -464,13 +465,12 @@ tr:hover td { background:var(--wash); }
 /* Tema claro */
 :root[data-theme='light'] {
   color:#132238; background:#f4f7fb; color-scheme:light;
-  --ink:#132238; --sub:#4b5d74; --soft:#6a7b90; --line:#d6dee8; --accent:#ffb472; --accent-dark:#ff9f52; --accent-ink:#b0500e;
+  --ink:#132238; --sub:#4b5d74; --soft:#6a7b90; --line:#d6dee8; --accent:#ffb472; --accent-dark:#ff9f52; --accent-ink:#b0500e; --logo-ring:#132238; --logo-truck:#f07d2c;
   --wash:#eef3f8; --panel:#ffffff; --raised:#f3f6fa; --hover:#e6edf5;
 }
 [data-theme='light'] .rail { background:#ffffff; border-color:var(--line); }
 [data-theme='light'] .rail nav a:hover,[data-theme='light'] .rail nav a[aria-current],
 [data-theme='light'] .rail-settings:hover,[data-theme='light'] .rail-settings[aria-expanded='true'] { background:#edf2f8; }
-[data-theme='light'] .brand-sign { box-shadow:0 5px 15px #b0500e2e; }
 [data-theme='light'] .rail-status i { background:#2ea57f; box-shadow:0 0 0 4px #d5f1e7; }
 [data-theme='light'] .rail-status i[data-state='offline'] { background:#d9473a; box-shadow:0 0 0 4px #fadcd8; }
 [data-theme='light'] .rail-status i[data-state='loading'] { box-shadow:0 0 0 4px #fde6cf; }

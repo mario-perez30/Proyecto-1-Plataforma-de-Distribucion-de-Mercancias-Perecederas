@@ -10,6 +10,7 @@ import { TripRoadDetails, useTripPlayback } from './tripPlayback'
 import { algorithms, api, catalogsReady, countries, countryName, euros, formatHours, numbers, planGoals as goals, post, when } from './types'
 import type { Draft, Workspace } from './types'
 import { SettingsButton } from './Settings'
+import { Logo } from './Logo'
 import { getLang, getTheme, plural, t } from './i18n'
 import './styles.css'
 
@@ -59,7 +60,7 @@ function App() {
   return <div className="app-shell">
     <aside className="rail">
       <a className="rail-brand" href="#planificar" aria-label={t('RoutePulse, IA DELIVERY SL, inicio')} title="RoutePulse · IA DELIVERY SL">
-        <span className="brand-sign"><Route size={23}/></span><strong>RoutePulse</strong>
+        <Logo/><strong>RoutePulse</strong>
       </a>
       <nav aria-label={t('Navegación principal')}>
         {screens.map(({id, icon: Icon, title}) =>

@@ -1,4 +1,5 @@
 import { en } from './i18n-en'
+import { favicons } from './Logo'
 
 export type Lang = 'es' | 'en'
 export type Theme = 'light' | 'dark'
@@ -27,6 +28,9 @@ function apply() {
   root.lang = lang
   root.dataset.theme = theme
   root.style.colorScheme = theme
+  let favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+  if (!favicon) { favicon = document.createElement('link'); favicon.rel = 'icon'; document.head.append(favicon) }
+  favicon.type = 'image/svg+xml'; favicon.href = favicons[theme]
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0f1b2b' : '#ffffff')
 }
 apply()
