@@ -19,8 +19,14 @@ La [prueba de carga de 500 pedidos](prueba_carga_500_pedidos.md) reúne el proce
 
 ## Versión con el estilo de Stucom
 
-`Proyecto 1 - Documentacion (estilo Stucom).docx` es la misma memoria con el formato de las memorias de Stucom: portada con el equipo, índice, cabecera con el logo de Stucom y el curso, títulos subrayados, cada apartado en una página nueva (el primero de una sección va seguido si cabe entero) y número de página. Se genera con Word instalado, desde la misma exportación:
+`Proyecto 1 - Documentacion (estilo Stucom).docx` es la misma memoria con el formato de las memorias de Stucom: portada con el equipo, índice, cabecera con el logo de Stucom y el curso, títulos subrayados, cada apartado en una página nueva salvo que la anterior quede medio vacía, y número de página. Se genera con Word instalado, desde la misma exportación:
 
 ```
 python tools/estilo_stucom.py export.docx "docs/Proyecto 1 - Documentacion (estilo Stucom).docx"
+```
+
+Si se edita el Word a mano, `tools/redistribuir_paginas.ps1` vuelve a repartir las páginas sin tocar el texto:
+
+```
+powershell -File tools/redistribuir_paginas.ps1 -Docx "docs/Proyecto 1 - Documentacion (estilo Stucom).docx"
 ```

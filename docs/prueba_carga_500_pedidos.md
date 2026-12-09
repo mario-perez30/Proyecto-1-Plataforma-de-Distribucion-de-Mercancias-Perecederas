@@ -49,3 +49,26 @@ La repetición del 3 de diciembre de 2026 usó los mismos pedidos, con la misma 
 Se reprodujo el plan de 16 vehículos y 79 viajes, con 124.908,60 km, 22 conductores de prueba y una holgura mínima de 28,73 minutos. El plan entregó cada pedido completo una vez, sin sobrecargas, cargas anticipadas, solapamientos ni retrasos. Con un presupuesto de búsqueda de 120 segundos, el mínimo de vehículos quedó entre 2 y 16.
 
 Para el presupuesto del simulador se toma como referencia una **flota de 16 tráileres de 40 t**. A 190.000 € por vehículo, adquirir la flota completa supone **3.040.000 €**, 570.000 € menos que adquirir los 19 vehículos del plan Clarke–Wright, con el mismo coste de reparto en esta muestra. Si ya hubiera 10 vehículos equivalentes disponibles, adquirir los 6 adicionales supondría 1.140.000 €. Los 10 vehículos incluidos en los datos de ejemplo son ficticios. El coste de reparto corresponde a los 500 pedidos de la prueba e incluye el coste fijo imputado por kilómetro.
+
+## Comparación con externalizar
+
+Los dos informes JSON incluyen el coste de externalizar los mismos 500 pedidos con la tarifa del transportista (`outsourcing_cost`):
+
+| Prueba | Externalizar | Plan de flota | Diferencia | Envío directo |
+| --- | ---: | ---: | ---: | ---: |
+| 500 pedidos en España | 704.204,72 € | 176.560,73 € | 75 % menos | 1.013.422,05 € |
+| 500 pedidos en España, Portugal y Andorra | 708.489,39 € | 183.551,91 € | 74 % menos | 987.384,79 € |
+
+El envío directo con camiones propios, un viaje por pedido, cuesta más que externalizar: la flota propia es rentable porque agrupa los pedidos en viajes. En la prueba transfronteriza, 7 viajes del plan de flota entregan en Portugal y 5 en Andorra.
+
+## Repetir la aceptación transfronteriza sin base de datos
+
+`tools/aceptacion_transfronteriza.py`, preparado por Yixin Huang, carga en memoria los datos de los scripts SQL versionados (01, 03 y 07), genera los mismos 500 pedidos con la semilla 50040 y comprueba que la matriz OSRM cubre todos los tramos antes de planificar. No necesita MySQL. Desde la raíz del repositorio:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m tools.aceptacion_transfronteriza resultados.json
+```
+
+El script devuelve un código de error si el plan de flota tiene algún error de entrega o algún viaje sin conductor.
+
+Repetida el 9 de diciembre de 2026 con el código actual, da la misma huella de pedidos y el mismo plan de flota: 16 tráileres, 79 viajes y 183.551,91 €, sin errores de entrega ni viajes sin conductor. La holgura mínima baja a 6,19 minutos y el envío directo deja 102 viajes sin conductor, frente a 43, porque la asignación de conductores aplica ahora los límites semanales de conducción.
