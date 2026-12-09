@@ -50,6 +50,9 @@ def main() -> None:
                         str(TOOLS / "estilo_stucom.ps1"), "-Base", str(base), "-Salida", str(salida),
                         "-LogoStucom", str(TOOLS / "logo_stucom.png"),
                         "-LogoProyecto", str(RAIZ / "interfaz" / "marca.svg")], check=True)
+    # Quita los saltos que dejan páginas medio vacías (también sirve sobre un Word editado a mano)
+    subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                    str(TOOLS / "redistribuir_paginas.ps1"), "-Docx", str(salida)], check=True)
 
 
 if __name__ == "__main__":
