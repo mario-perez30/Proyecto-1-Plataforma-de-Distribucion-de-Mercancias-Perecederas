@@ -153,6 +153,20 @@ El script instala y compila el frontend si aún no existe `frontend/dist/index.h
 - **Conexión a MySQL.** Por defecto se usa `127.0.0.1:3306`, el usuario `root` y la base `BDIADelivery`. Si tu conexión en Workbench usa otros valores, configura `BDIA_HOST`, `BDIA_PORT`, `BDIA_USER` o `BDIA_DB` en esa misma terminal antes de arrancar. El error `1045` indica que MySQL rechazó las credenciales.
 - **Puerto de la web.** Si `8082` está ocupado, añade `-PuertoWeb 8083` al comando y abre [RoutePulse en el puerto 8083](http://127.0.0.1:8083/). Este parámetro cambia el puerto al que se conecta el navegador. `BDIA_PORT` controla el puerto de MySQL.
 
+### Arrancar con Python (comando corto)
+
+También puedes arrancar la web con un solo comando de Python desde la carpeta raíz:
+
+```powershell
+.\.venv\Scripts\python.exe iniciar.py
+```
+
+Si tienes el `.venv` activado, basta con `python iniciar.py`. El script compila el frontend si falta `frontend/dist/index.html` (con pnpm o, si no está instalado, con el `vite` de `frontend/node_modules`), arranca el servidor y abre [RoutePulse](http://127.0.0.1:8082/) en el navegador. Para pararlo, pulsa `Ctrl+C`.
+
+- `--compilar`: vuelve a compilar el frontend antes de arrancar.
+- `--clave`: pide la contraseña de MySQL sin mostrarla.
+- `--puerto 8083`: usa otro puerto para la web.
+
 ### Opcional: reproducir el lote de la demo
 
 Para ver **135 pedidos pendientes en España, Portugal y Andorra**, añade `-SincronizarDemo` al comando de arranque:
