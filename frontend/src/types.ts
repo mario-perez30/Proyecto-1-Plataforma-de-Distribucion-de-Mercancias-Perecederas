@@ -40,8 +40,9 @@ export type DrivingEvent = { inicio: number; fin: number; tipo: string; tramo: n
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch('/api' + url, init)
-  const body = await res.json()
-  if (!res.ok) throw new Error(body.error || t('No se pudo completar la operación.'))
+  // Si el servidor no responde con JSON (p. ej. un proxy o un error inesperado), mostramos un mensaje claro.
+  const body = await res.json().catch(() => null)
+  if (!res.ok || body === null) throw new Error(body?.error || t('No se pudo completar la operación.'))
   return body as T
 }
 

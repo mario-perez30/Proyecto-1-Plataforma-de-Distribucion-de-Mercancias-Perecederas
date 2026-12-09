@@ -89,6 +89,14 @@ def entero(valor, desde=1, hasta=2**31 - 1):
     return valor
 
 
+def cuerpo_json(mensaje: str = "Envía los datos como un objeto JSON.") -> dict:
+    """Devuelve el cuerpo JSON de la petición si es un objeto; si no, responde 400 en vez de 500."""
+    datos = request.get_json()
+    if not isinstance(datos, dict):
+        raise ValueError(mensaje)
+    return datos
+
+
 @app.get("/api/workspace")
 def workspace():
     with closing(conectar()) as conn, conn.cursor() as cur:
@@ -119,9 +127,7 @@ def workspace():
 
 @app.post("/api/scenarios")
 def nuevo_escenario():
-    datos = request.get_json()
-    if not isinstance(datos, dict):
-        raise ValueError("Indica el nombre y el uso del escenario.")
+    datos = cuerpo_json("Indica el nombre y el uso del escenario.")
     nombre = datos.get("name")
     tipo = datos.get("type")
     if not isinstance(nombre, str) or not 1 <= len(nombre.strip()) <= 150:
@@ -141,7 +147,7 @@ def nuevo_escenario():
 
 @app.post("/api/calculate")
 def calcular():
-    datos = request.get_json()
+    datos = cuerpo_json()
     escenario = entero(datos.get("scenario"))
     tipo = entero(datos.get("vehicle"))
     segundos = entero(datos.get("seconds", 15), 5, 300)
@@ -214,7 +220,7 @@ def calcular():
 
 @app.post("/api/plans")
 def guardar():
-    propuesta = request.get_json().get("draft")
+    propuesta = cuerpo_json().get("draft")
     with cerrojo:
         item = borradores.get(propuesta) if isinstance(propuesta, str) else None
         if item is None or item.vence < monotonic():
@@ -392,11 +398,21 @@ def importar():
 
 @app.post("/api/orders")
 def nuevo_pedido():
-    datos = request.get_json()
-    lineas = [(entero(l["product"]), entero(l["quantity"], 1, 500)) for l in datos.get("lines", [])]
+    datos = cuerpo_json()
+    lineas_json = datos.get("lines", [])
+    if not isinstance(lineas_json, list) or not all(isinstance(linea, dict) for linea in lineas_json):
+        raise ValueError("Las líneas del pedido deben ser una lista de productos con su cantidad.")
+    lineas = [(entero(linea.get("product")), entero(linea.get("quantity"), 1, 500)) for linea in lineas_json]
+    texto_fecha = datos.get("date")
+    try:
+        fecha = datetime.fromisoformat(texto_fecha) if isinstance(texto_fecha, str) else None
+    except ValueError:
+        fecha = None
+    if fecha is None:
+        raise ValueError("Indica una fecha de pedido válida.")
     with closing(conectar()) as conn:
         pedido = crear_pedido(conn, entero(datos.get("client")), entero(datos.get("destination")),
-                              entero(datos.get("scenario")), lineas, fecha=datetime.fromisoformat(datos.get("date", "")),
+                              entero(datos.get("scenario")), lineas, fecha=fecha,
                               prioridad=entero(datos.get("priority", 3), 1, 5))
     return {"id": pedido["IdPedido"]}, 201
 
