@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { api } from './types'
+import { api, dateFormat } from './types'
+import { t } from './i18n'
 import type { DrivingEvent, Playback } from './types'
 
-const clock = new Intl.DateTimeFormat('es-ES', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit', timeZone:'UTC'})
-export const simulationTime = (time: number) => clock.format(time)
+export const simulationTime = (time: number) =>
+  dateFormat('simulation', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit', timeZone:'UTC'}).format(time)
 
 export function useTripPlayback(url?: string) {
   const [result, setResult] = useState<{url: string; data?: Playback; error?: string}>()
@@ -52,25 +53,25 @@ export function playbackAt(data: Playback, time: number) {
 }
 
 export const restEvents = (data?: Playback) => data?.eventos.filter(e => e.tipo === 'pausa' || e.tipo === 'descanso') ?? []
-export const restLabel = (event: DrivingEvent) => event.tipo === 'pausa' ? 'Pausa corta' : 'Descanso diario'
+export const restLabel = (event: DrivingEvent) => t(event.tipo === 'pausa' ? 'Pausa corta' : 'Descanso diario')
 export const roadLabels = {idle: 'Viaje seleccionado', loading: 'Cargando trazado…', ready: 'Trazado por carretera',
   partial: 'Trazado parcial', unavailable: 'Trazado no disponible'}
 
 export function TripRoadDetails({road}: {road: ReturnType<typeof useTripPlayback>}) {
   if (road.loading) return <div className="operation-status trip-operation" role="status">
-    <b>Cargando trazado por carretera…</b><small>La simulación se habilitará cuando esté listo el recorrido.</small>
+    <b>{t('Cargando trazado por carretera…')}</b><small>{t('La simulación se habilitará cuando esté listo el recorrido.')}</small>
   </div>
   const breaks = restEvents(road.data)
-  return <section className="trip-rests" aria-label="Descansos previstos">
+  return <section className="trip-rests" aria-label={t('Descansos previstos')}>
     {(road.status === 'partial' || road.status === 'unavailable') && <div className="notice" role="status">
-      <b>{roadLabels[road.status]}</b>
-      <p>{road.error ?? `Tramos pendientes de cargar: ${road.missing} de ${road.data?.tramos.length}. La simulación requiere el recorrido completo.`}</p>
-      <button className="text-button" onClick={road.retry}>Volver a intentar</button>
+      <b>{t(roadLabels[road.status])}</b>
+      <p>{road.error ?? t('Tramos pendientes de cargar: {missing} de {total}. La simulación requiere el recorrido completo.', {missing: road.missing, total: road.data?.tramos.length ?? 0})}</p>
+      <button className="text-button" onClick={road.retry}>{t('Volver a intentar')}</button>
     </div>}
-    {road.data && <><h3>Descansos previstos</h3>
-      {breaks.length ? <><small>Ubicaciones estimadas sobre el trazado</small><ul>{breaks.map(event => <li key={event.inicio}>
+    {road.data && <><h3>{t('Descansos previstos')}</h3>
+      {breaks.length ? <><small>{t('Ubicaciones estimadas sobre el trazado')}</small><ul>{breaks.map(event => <li key={event.inicio}>
         <b>{restLabel(event)}</b><small>{simulationTime(event.inicio)} – {simulationTime(event.fin)}</small>
-      </li>)}</ul></> : <p>No hay descansos programados en este viaje.</p>}
+      </li>)}</ul></> : <p>{t('No hay descansos programados en este viaje.')}</p>}
     </>}
   </section>
 }

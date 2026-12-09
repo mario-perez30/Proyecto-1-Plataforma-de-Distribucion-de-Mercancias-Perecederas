@@ -1,3 +1,4 @@
+import { locale, t } from './i18n'
 export type Point = { lat: number; lon: number }
 export type Order = Point & {
   id: number; destination: number; city: string; country: string; customer: string; units: number
@@ -40,20 +41,30 @@ export type DrivingEvent = { inicio: number; fin: number; tipo: string; tramo: n
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch('/api' + url, init)
   const body = await res.json()
-  if (!res.ok) throw new Error(body.error || 'No se pudo completar la operación.')
+  if (!res.ok) throw new Error(body.error || t('No se pudo completar la operación.'))
   return body as T
 }
 
 export function post(data: unknown): RequestInit {
   return {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)}
 }
-export const numbers = new Intl.NumberFormat('es-ES')
-const decimalHours = new Intl.NumberFormat('es-ES', {maximumFractionDigits: 1})
-export const formatHours = (hours: number) => `${decimalHours.format(hours)} h`
-export const euros = new Intl.NumberFormat('es-ES', {style: 'currency', currency: 'EUR', maximumFractionDigits: 0})
-const stamp = new Intl.DateTimeFormat('es-ES', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})
-export const when = (value: string | number | null) => value === null ? '—' : stamp.format(new Date(value))
+const formats = new Map<string, Intl.NumberFormat | Intl.DateTimeFormat>()
+function cached<T extends Intl.NumberFormat | Intl.DateTimeFormat>(name: string, make: (locale: string) => T): T {
+  const key = name + '@' + locale()
+  if (!formats.has(key)) formats.set(key, make(locale()))
+  return formats.get(key) as T
+}
+/** Formatos que siguen el idioma elegido en Ajustes. */
+export const numberFormat = (name: string, options?: Intl.NumberFormatOptions) => cached(name, l => new Intl.NumberFormat(l, options))
+export const dateFormat = (name: string, options?: Intl.DateTimeFormatOptions) => cached(name, l => new Intl.DateTimeFormat(l, options))
+export const numbers = {format: (value: number) => numberFormat('numbers').format(value)}
+export const formatHours = (hours: number) => `${numberFormat('hours', {maximumFractionDigits: 1}).format(hours)} h`
+export const euros = {format: (value: number) =>
+  numberFormat('euros', {style: 'currency', currency: 'EUR', maximumFractionDigits: 0}).format(value)}
+export const when = (value: string | number | null) => value === null ? '—'
+  : dateFormat('stamp', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}).format(new Date(value))
 export const countries: Record<string, string> = {ES: 'España', PT: 'Portugal', AD: 'Andorra'}
+export const countryName = (id: string) => countries[id] ? t(countries[id]) : id
 export const algorithms: Record<string, string> = {
   flota: 'Flota mínima', 'clarke-wright': 'Clarke–Wright', directo: 'Envío directo', ortools: 'OR-Tools', columnas: 'Menos viajes',
 }
