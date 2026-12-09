@@ -1,9 +1,17 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#122324" />
+    <meta name="theme-color" content="#0f1b2b" />
+    <script>
+      // Aplica el tema y el idioma guardados antes de pintar la página.
+      try {
+        var tema = localStorage.getItem('routepulse.tema'), idioma = localStorage.getItem('routepulse.idioma')
+        if (tema === 'light' || tema === 'dark') document.documentElement.dataset.theme = tema
+        if (idioma === 'es' || idioma === 'en') document.documentElement.lang = idioma
+      } catch (e) {}
+    </script>
     <title>RoutePulse · IA DELIVERY SL</title>
   </head>
   <body>
