@@ -90,6 +90,17 @@ try {
     }
     "subpuntos juntados con su seccion: $juntados de $($primeros.Count)"
 
+    # Apartados cortos que siguen en la misma página que el anterior
+    # (al desplegarlos en Word no saltan a otra página).
+    $seguidos = @('Objetivo del sistema', 'Condiciones iniciales', 'Condiciones finales')
+    $sinSalto = 0
+    foreach ($p in $d.Paragraphs) {
+        if ($p.Style.NameLocal -eq $h2 -and $seguidos -contains $p.Range.Text.Trim()) {
+            $p.PageBreakBefore = $false; $sinSalto++
+        }
+    }
+    "apartados seguidos sin salto: $sinSalto"
+
     # --- Portada -------------------------------------------------------------
     $d.Range(0, 0).InsertBefore("`rMEMORIA`rPROYECTO 1`rPlataforma de Distribución de Mercancías Perecederas`r`r")
     $ps = $d.Paragraphs
