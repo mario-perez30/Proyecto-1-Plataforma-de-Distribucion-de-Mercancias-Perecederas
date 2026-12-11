@@ -124,7 +124,7 @@ try {
     $tabla = $d.Tables.Add($pt.Range, 4, 2)
     $tabla.Borders.Enable = $false
     $izq = @('Fecha: 09/12/2026', 'Stucom 2026 - 2027', 'Proyecto 1 - Memoria técnica del prototipo de IA', 'Máster de FP en Inteligencia Artificial y Big Data')
-    $der = @('Mario Pérez', 'Olalla Sánchez Bernad', 'Yixin Huang', '')
+    $der = @('Mario Pérez', 'Olalla Sánchez', 'Yixin Huang', '')
     $tabla.Range.Style = $d.Styles.Item(-1)
     $tabla.Range.Font.Size = 11
     $tabla.Range.ParagraphFormat.SpaceAfter = 2; $tabla.Range.ParagraphFormat.SpaceBefore = 0
