@@ -18,7 +18,7 @@ from xml.sax.saxutils import escape
 
 AZUL, GRIS = "1F3864", "595959"
 FECHA = "3 de diciembre de 2026"
-EQUIPO = ("Mario Pérez", "Olalla Sánchez Bernad", "Yixin Huang")
+EQUIPO = ("Mario Pérez", "Olalla Sánchez", "Yixin Huang")
 
 
 def parrafo(texto: str = "", tam: int = 12, negrita: bool = False, color: str | None = None,
