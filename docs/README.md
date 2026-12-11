@@ -6,20 +6,11 @@ La memoria sigue los entregables del enunciado: requisitos, casos de uso, arquit
 
 La [prueba de carga de 500 pedidos](prueba_carga_500_pedidos.md) reúne el procedimiento y los resultados para el apartado de pruebas y rendimiento.
 
-## Exportar la memoria a Word
+## Memoria en Word
 
-1. En Claude Docs, exportar el documento a Word.
-2. Añadir la portada (Claude Docs no tiene saltos de página), que además pone la página en A4:
+`Proyecto 1 - Documentacion (estilo Stucom).docx` es la última versión de la memoria, con el formato de las memorias de Stucom: portada con el equipo, índice, cabecera con el logo de Stucom y el curso, títulos subrayados, cada apartado en una página nueva salvo que la anterior quede medio vacía, y número de página.
 
-   ```
-   python tools/portada_docx.py export.docx "docs/Proyecto 1 - Documentacion.docx"
-   ```
-
-`Proyecto 1 - Documentacion.docx` es la última versión exportada.
-
-## Versión con el estilo de Stucom
-
-`Proyecto 1 - Documentacion (estilo Stucom).docx` es la misma memoria con el formato de las memorias de Stucom: portada con el equipo, índice, cabecera con el logo de Stucom y el curso, títulos subrayados, cada apartado en una página nueva salvo que la anterior quede medio vacía, y número de página. Se genera con Word instalado, desde la misma exportación:
+Para generarla, exporta el documento de Claude Docs a Word (`export.docx`) y, con Word instalado, ejecuta:
 
 ```
 python tools/estilo_stucom.py export.docx "docs/Proyecto 1 - Documentacion (estilo Stucom).docx"
